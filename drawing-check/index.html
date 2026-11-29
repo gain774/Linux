@@ -3,261 +3,313 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; worker-src blob: https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net blob: data:; img-src blob: data:; style-src 'unsafe-inline'; font-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; worker-src blob: https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net blob: data:; img-src blob: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>図面チェック</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
-/* Layout: app shell — slim header, file strip, then a three-pane workspace (drawings | sheet | findings) that collapses to one column on phones */
+/* Layout: tool shell — slim top bar; three full-height columns: drawing list | dotted canvas with floating legend + dock | findings. Phones stack. */
 :root{
-  --bg:#f4f6f9; --surface:#ffffff; --ink:#0f172a; --muted:#64748b; --line:#e2e7ee; --hover:#eef2f7;
-  --accent:#0a66c2; --accent-ink:#ffffff; --accent-soft:#e6f0fb; --ok:#16a34a; --stage:#dde3ea;
-  --f:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP","Yu Gothic UI","Segoe UI",sans-serif;
-  --mono:ui-monospace,"SF Mono","Cascadia Mono","Consolas",monospace;
-  --r:10px; --hdr:56px;
+  --bg:#f5f6f8; --panel:#ffffff; --sunken:#eceff3; --ink:#12151a; --ink2:#5b6472; --ink3:#929aa7; --line:#e5e8ed; --hover:#f1f3f6;
+  --accent:#0d7a6f; --accent-soft:#e3f3f1; --accent-ink:#ffffff; --dotc:#d5dae1; --ok:#14966b;
+  --shadow:0 1px 2px rgba(16,24,40,.05),0 8px 24px rgba(16,24,40,.08);
+  --f:"Inter","Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;
+  --mono:"Inter",ui-monospace,monospace;
+  --hdr:52px;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --bg:#0d1117; --surface:#161b22; --ink:#e6edf3; --muted:#8b949e; --line:#2a313c; --hover:#1f2630;
-  --accent:#4c9aff; --accent-ink:#06111f; --accent-soft:#12233a; --ok:#3fb950; --stage:#0a0d12; color-scheme:dark}}
+  --bg:#0d0f12; --panel:#14171b; --sunken:#0f1215; --ink:#e9ecf1; --ink2:#a4adba; --ink3:#6e7785; --line:#242930; --hover:#1b1f25;
+  --accent:#2cc7b4; --accent-soft:#10302c; --accent-ink:#03201c; --dotc:#22272e; --ok:#34c38f;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}}
 :root[data-theme="dark"]{
-  --bg:#0d1117; --surface:#161b22; --ink:#e6edf3; --muted:#8b949e; --line:#2a313c; --hover:#1f2630;
-  --accent:#4c9aff; --accent-ink:#06111f; --accent-soft:#12233a; --ok:#3fb950; --stage:#0a0d12; color-scheme:dark}
+  --bg:#0d0f12; --panel:#14171b; --sunken:#0f1215; --ink:#e9ecf1; --ink2:#a4adba; --ink3:#6e7785; --line:#242930; --hover:#1b1f25;
+  --accent:#2cc7b4; --accent-soft:#10302c; --accent-ink:#03201c; --dotc:#22272e; --ok:#34c38f;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.45); color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{background:var(--bg)}
-body{margin:0;color:var(--ink);font:13px/1.5 var(--f);-webkit-font-smoothing:antialiased}
-body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:var(--surface)}
+body{margin:0;color:var(--ink);font:13px/1.5 var(--f);font-feature-settings:"tnum" 1,"cv11" 1;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:var(--panel)}
 button,input,select,textarea{font:inherit;color:inherit}
 svg{width:18px;height:18px;flex:none}
-.wrap{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
-.hdr{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--surface);border-bottom:1px solid var(--line)}
-.hdr .in{height:var(--hdr);display:flex;align-items:center;gap:10px}
-.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;letter-spacing:.02em;white-space:nowrap}
-.logo i{width:26px;height:26px;border-radius:7px;background:var(--accent);display:grid;place-items:center;color:var(--accent-ink)}
-.logo i svg{width:16px;height:16px}
-.safe{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--ok);border:1px solid currentColor;border-radius:99px;padding:1px 8px 1px 6px;white-space:nowrap}
-.safe svg{width:12px;height:12px}
-.hdr .st{flex:1;min-width:0;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
-.bar{position:absolute;left:0;bottom:-1px;height:2px;width:0;background:var(--accent);transition:width .25s}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;min-width:32px;padding:0 10px;border:1px solid var(--line);background:var(--surface);border-radius:8px;cursor:pointer;white-space:nowrap}
-.btn:hover{background:var(--hover)}
-.btn.icon{padding:0;width:32px}
-.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700;padding:0 14px}
-.btn.pri:hover{filter:brightness(1.08)}
-.btn:disabled{opacity:.45;cursor:not-allowed}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface)}
-.seg button{border:0;background:none;height:30px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;color:var(--muted)}
-.seg button.on{background:var(--accent-soft);color:var(--accent);font-weight:700}
-.files{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px;padding-block:10px}
-.drop{display:flex;align-items:center;gap:8px;min-height:48px;padding:6px 8px;border:1.5px dashed var(--line);border-radius:var(--r);background:var(--surface);min-width:0;cursor:pointer}
-.drop.over{border-color:var(--accent);background:var(--accent-soft)}
-.drop .add{flex:none}
-.drop .lbl{font-size:11px;font-weight:700;color:var(--muted);flex:none;width:34px;text-align:center;line-height:1.2}
-.chips{display:flex;gap:6px;overflow-x:auto;min-width:0;flex:1;scrollbar-width:thin;padding:2px 0}
-.chips:empty::after{content:attr(data-empty);color:var(--muted);font-size:12px;align-self:center}
-.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 4px 0 6px;border:1px solid var(--line);border-radius:99px;background:var(--bg);white-space:nowrap;max-width:240px;flex:none}
-.chip .n{overflow:hidden;text-overflow:ellipsis;max-width:150px}
-.chip input[type=color]{width:16px;height:16px;border:0;padding:0;border-radius:50%;overflow:hidden;cursor:pointer;background:none}
-.chip input[type=color]::-webkit-color-swatch-wrapper{padding:0}.chip input[type=color]::-webkit-color-swatch{border:0;border-radius:50%}
-.chip select{border:0;background:none;font-size:11px;color:var(--muted);padding:0;max-width:56px}
-.chip button{border:0;background:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;cursor:pointer;color:var(--muted)}
-.chip button:hover{background:var(--hover)}.chip button svg{width:14px;height:14px}
-.dot{width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}
-input[type=file]{display:none}
-.ws{display:grid;grid-template-columns:232px minmax(0,1fr) 320px;gap:10px;padding-block:0 16px;align-items:start}
-.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);min-width:0}
-.kpi{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line);border-radius:var(--r) var(--r) 0 0;overflow:hidden}
-.kpi div{background:var(--surface);padding:10px 12px}
-.kpi b{display:block;font-size:20px;font-variant-numeric:tabular-nums;line-height:1.1}
-.kpi span{font-size:11px;color:var(--muted)}
-.docs{list-style:none;margin:0;padding:4px}
-.docs li{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:8px;border-radius:8px;cursor:pointer}
-.docs li:hover{background:var(--hover)}
-.docs li.sel{background:var(--accent-soft)}
-.docs .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.docs .meta{grid-column:2/4;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px;min-width:0}
-.docs .meta .tag{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sbar{display:flex;height:4px;border-radius:2px;overflow:hidden;background:var(--line);flex:1;min-width:30px}
-.sbar i{display:block;height:100%}
-.ng-n{font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;border-radius:99px;padding:0 6px;color:#fff}
-.ovi{display:inline-flex;color:var(--muted);font-size:11px}.ovi svg{width:13px;height:13px}
-.view{display:flex;flex-direction:column;min-width:0}
-.tb{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;border-bottom:1px solid var(--line)}
-.tb .sp{flex:1}
-.num{font-family:var(--mono);font-size:12px;min-width:44px;text-align:center;font-variant-numeric:tabular-nums}
-.flt{display:flex;gap:4px;flex-wrap:wrap}
-.flt button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border:1px solid var(--line);border-radius:99px;background:var(--surface);cursor:pointer;font-size:12px}
-.flt button.off{opacity:.4}
-.flt button b{font-variant-numeric:tabular-nums;font-weight:600;color:var(--muted)}
-.stage{position:relative;overflow:auto;height:clamp(360px,calc(100vh - 230px),900px);background:var(--stage);border-radius:0 0 var(--r) var(--r)}
-.stage canvas{display:block;margin:0 auto;cursor:crosshair}
-.stagewrap{position:relative}
-.tip{position:absolute;left:8px;right:8px;bottom:8px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.12);pointer-events:none}
-.pane{display:flex;flex-direction:column;max-height:calc(100vh - var(--hdr) - 90px);min-height:360px}
-.tabs{display:flex;border-bottom:1px solid var(--line);padding:0 4px}
-.tabs button{flex:1;border:0;background:none;height:40px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent;display:inline-flex;align-items:center;justify-content:center;gap:6px}
-.tabs button.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:700}
-.tabs b{font-size:11px;background:var(--hover);border-radius:99px;padding:0 6px;color:var(--ink);font-variant-numeric:tabular-nums}
-.pbody{overflow:auto;flex:1;min-height:0}
-.sum{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
-.sum .t{font-weight:700;display:flex;gap:6px;align-items:center;min-width:0}
-.sum .t span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sum .m{color:var(--muted);font-size:12px}
-.sum details{font-size:12px}.sum summary{cursor:pointer;color:var(--accent)}
-.sum pre{white-space:pre-wrap;font:12px/1.6 var(--f);margin:6px 0 0;color:var(--muted)}
-.iss{list-style:none;margin:0;padding:0}
-.iss li{display:grid;grid-template-columns:10px auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+/* top bar */
+.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;height:var(--hdr);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;background:var(--panel);border-bottom:1px solid var(--line);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px;letter-spacing:.01em;min-width:0}
+.mark{width:28px;height:28px;border-radius:8px;background:var(--ink);color:var(--panel);display:grid;place-items:center;flex:none}
+.mark svg{width:16px;height:16px}
+.acts{display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.ib{width:34px;height:34px;display:grid;place-items:center;border:0;background:none;border-radius:9px;cursor:pointer;color:var(--ink2)}
+.ib:hover{background:var(--hover);color:var(--ink)}
+.ib:disabled{opacity:.35;cursor:default}
+.lock{color:var(--ok)}
+.go{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 16px 0 13px;border:0;border-radius:9px;background:var(--accent);color:var(--accent-ink);font-weight:600;cursor:pointer;position:relative;min-width:92px;justify-content:center}
+.go:hover{filter:brightness(1.07)}
+.go:disabled{cursor:progress}
+.go.stale::after{content:"";position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:#f5a524;border:2px solid var(--panel)}
+.go svg{width:14px;height:14px}
+.spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp 0.8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.seg{display:inline-flex;background:var(--sunken);border-radius:10px;padding:3px;gap:2px}
+.seg button{white-space:nowrap;border:0;background:none;height:28px;padding:0 14px;border-radius:7px;cursor:pointer;color:var(--ink2);display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.seg button svg{width:15px;height:15px}
+.seg button.on{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+
+/* app columns */
+.app{display:grid;grid-template-columns:272px minmax(0,1fr) 340px;height:calc(100dvh - var(--hdr) - env(safe-area-inset-top,0px))}
+.col{background:var(--panel);display:flex;flex-direction:column;min-width:0;min-height:0}
+.left{border-right:1px solid var(--line)}
+.right{border-left:1px solid var(--line)}
+.ph{display:flex;align-items:center;gap:6px;padding:12px 12px 8px 16px}
+.ph h2{margin:0;font-size:13px;font-weight:600}
+.ph .n{color:var(--ink3);font-weight:500}
+.ph .sp{flex:1}
+.scroll{overflow:auto;min-height:0;flex:1}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:4px 12px 10px}
+.stat{background:var(--sunken);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:18px;font-weight:700;line-height:1.15;letter-spacing:-.01em}
+.stat span{font-size:11px;color:var(--ink2)}
+.cap{font-size:11px;font-weight:600;color:var(--ink3);letter-spacing:.06em;padding:10px 16px 4px}
+.rows{list-style:none;margin:0;padding:0 8px}
+.row{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;padding:9px 8px;border-radius:10px;cursor:pointer}
+.row:hover{background:var(--hover)}
+.row.sel{background:var(--accent-soft)}
+.sw{position:relative;width:14px;height:14px;border-radius:4px;background:var(--c);flex:none;grid-row:1/3}
+.sw input{position:absolute;inset:-4px;opacity:0;cursor:pointer;width:22px;height:22px;border:0;padding:0}
+.row .nm{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .sub{display:flex;align-items:center;gap:6px;color:var(--ink3);font-size:11px;min-width:0;white-space:nowrap;overflow:hidden}
+.row .sub svg{width:12px;height:12px}
+.row select{border:0;background:none;padding:0;font-size:11px;color:var(--ink2);cursor:pointer}
+.row .end{grid-row:1/3;grid-column:3;display:flex;align-items:center;gap:4px}
+.cnt{min-width:22px;height:20px;padding:0 6px;border-radius:99px;font-size:11px;font-weight:700;display:grid;place-items:center;color:#fff}
+.okc{color:var(--ok);display:grid;place-items:center}.okc svg{width:16px;height:16px}
+.del{opacity:0;width:24px;height:24px;border:0;background:none;border-radius:6px;display:grid;place-items:center;cursor:pointer;color:var(--ink3)}
+.del svg{width:14px;height:14px}
+.row:hover .del,.del:focus-visible{opacity:1}
+.del:hover{background:var(--line);color:var(--ink)}
+.meter{grid-column:2/3;display:flex;height:3px;border-radius:2px;overflow:hidden;background:var(--line);margin-top:4px}
+.meter i{display:block;height:100%}
+.slot{display:flex;align-items:center;gap:10px;margin:0 8px;padding:10px;border:1.5px dashed var(--line);border-radius:10px;color:var(--ink2);cursor:pointer}
+.slot:hover,.slot.over{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.slot svg{width:16px;height:16px}
+.slot input,.add input,.hero input{display:none}
+.add{display:flex;align-items:center;justify-content:center;gap:6px;margin:6px 8px 12px;height:38px;border:1.5px dashed var(--line);border-radius:10px;color:var(--ink2);cursor:pointer;font-weight:500}
+.add:hover,.add.over{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.add svg{width:15px;height:15px}
+
+/* canvas */
+.center{position:relative;min-width:0;min-height:0;background-color:var(--sunken);background-image:radial-gradient(var(--dotc) 1px,transparent 1px);background-size:16px 16px}
+.stage{position:absolute;inset:0;overflow:auto;padding:60px 24px 76px}
+.stage canvas{display:block;margin:0 auto;box-shadow:var(--shadow);border-radius:4px;cursor:crosshair;background:#fff}
+.float{position:absolute;z-index:5;background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);border-radius:12px}
+.legend{top:12px;left:12px;display:flex;gap:2px;padding:3px;flex-wrap:wrap;max-width:calc(100% - 24px)}
+.legend button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;background:none;border-radius:8px;cursor:pointer;color:var(--ink);font-weight:500}
+.legend button:hover{background:var(--hover)}
+.legend button.off{opacity:.38}
+.legend button b{font-weight:600;color:var(--ink3);font-size:12px}
+.k{width:10px;height:10px;border-radius:3px;flex:none;display:inline-block}
+.dock{bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:4px}
+.dock .v{min-width:50px;text-align:center;font-size:12px;font-weight:600;color:var(--ink2)}
+.dock .div{width:1px;height:18px;background:var(--line);margin:0 4px}
+.dock .ib{width:30px;height:30px}
+.tip{left:12px;right:12px;bottom:64px;padding:10px 14px;font-size:12.5px;display:flex;gap:10px;align-items:flex-start;max-width:640px;margin:0 auto;pointer-events:none}
+.tip .k{margin-top:4px}
+.tip b{font-weight:700}
+.hero{position:absolute;inset:0;display:grid;place-items:center;padding:24px;z-index:6}
+.hero .box{background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:32px 28px;max-width:440px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.hero .ic{width:52px;height:52px;border-radius:14px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
+.hero .ic svg{width:26px;height:26px}
+.hero h2{margin:6px 0 0;font-size:17px;font-weight:700}
+.hero p{margin:0;color:var(--ink2)}
+.hero .b{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;justify-content:center}
+.pb{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:9px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:500}
+.pb:hover{background:var(--hover)}
+.pb.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.link{border:0;background:none;color:var(--accent);cursor:pointer;font-weight:500;margin-top:4px}
+body.drag .center::after{content:"ドロップして追加";position:absolute;inset:10px;border:2px dashed var(--accent);border-radius:16px;background:color-mix(in srgb,var(--accent-soft) 80%,transparent);display:grid;place-items:center;color:var(--accent);font-weight:700;font-size:15px;z-index:8}
+
+/* right */
+.rt{padding:10px 12px;border-bottom:1px solid var(--line)}
+.rt .seg{display:flex}.rt .seg button{flex:1;justify-content:center}
+.rt .seg b{font-size:11px;color:var(--ink3);font-weight:600}
+.grp{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:10px 16px 6px;background:var(--panel);font-weight:600;font-size:12px}
+.grp .n{color:var(--ink3);font-weight:500}
+.grp span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.brief{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.brief .t{display:flex;align-items:center;gap:8px;font-weight:600}
+.brief .m{color:var(--ink2)}
+.brief details{color:var(--ink2);font-size:12px}
+.brief summary{cursor:pointer;color:var(--accent);font-weight:500;list-style:none}
+.brief summary::-webkit-details-marker{display:none}
+.brief pre{white-space:pre-wrap;font:12px/1.65 var(--f);margin:6px 0 0}
+.iss{list-style:none;margin:0;padding:0 8px 8px}
+.iss li{display:grid;grid-template-columns:3px auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 8px 8px 0;border-radius:8px;cursor:pointer}
 .iss li:hover{background:var(--hover)}
 .iss li.sel{background:var(--accent-soft)}
-.iss .v{font-family:var(--mono);font-weight:700;font-variant-numeric:tabular-nums}
-.iss .d{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
-.iss .p{color:var(--muted);font-size:11px;font-family:var(--mono)}
-.badge{font-size:10px;font-weight:700;border-radius:4px;padding:0 4px;border:1px solid currentColor;margin-left:4px}
-.empty{color:var(--muted);text-align:center;padding:32px 16px;font-size:12px}
-.lys{list-style:none;margin:0;padding:6px}
-.ly{display:grid;grid-template-columns:auto 10px minmax(0,1fr) auto;gap:6px 8px;align-items:center;padding:8px 6px;border-radius:8px}
+.iss .bar{align-self:stretch;border-radius:2px}
+.iss .v{font-weight:700;letter-spacing:-.01em}
+.iss .d{color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.iss .d em{font-style:normal;font-weight:600}
+.iss .p{color:var(--ink3);font-size:11px}
+.tag{font-size:10px;font-weight:700;border-radius:5px;padding:1px 5px;margin-left:6px;background:color-mix(in srgb,currentColor 12%,transparent)}
+.none-msg{display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--ink3);padding:40px 16px;text-align:center}
+.none-msg svg{width:28px;height:28px;color:var(--ok)}
+.lys{list-style:none;margin:0;padding:8px}
+.ly{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:8px 6px;border-radius:10px}
 .ly:hover{background:var(--hover)}
-.ly.off{opacity:.5}
-.ly .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
-.ly .row2{grid-column:3/5;display:flex;align-items:center;gap:6px}
-.ly input[type=range]{flex:1;min-width:60px;accent-color:var(--accent)}
-.ly .ic{border:0;background:none;width:26px;height:26px;border-radius:6px;display:grid;place-items:center;cursor:pointer;color:var(--muted)}
-.ly .ic:hover{background:var(--line)}.ly .ic.on{color:var(--accent)}.ly .ic:disabled{opacity:.3}
-.ly .ic svg{width:16px;height:16px}
-.ly .ord{display:flex}
-.ly .why{grid-column:3/5;color:var(--muted);font-size:11px}
-.nol{padding:6px 12px 12px;color:var(--muted);font-size:11px;display:flex;flex-direction:column;gap:4px}
-.nol b{color:var(--ink);font-size:12px;margin-top:4px}
+.ly.off .nm,.ly.off .k{opacity:.4}
+.ly .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.ly .x2{grid-column:3/5;display:flex;align-items:center;gap:6px}
+.ly .why{grid-column:3/5;color:var(--ink3);font-size:11px}
+.ly input[type=range]{flex:1;min-width:60px;accent-color:var(--accent);height:4px}
+.ly .ib{width:28px;height:28px}.ly .ib svg{width:16px;height:16px}
+.ly .ib.on{color:var(--accent)}
+.lyh{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 4px}
+.lyh span{color:var(--ink3);font-size:11px}
+.nol{margin:4px 14px 14px;padding:10px 12px;background:var(--sunken);border-radius:10px;color:var(--ink2);font-size:12px;display:flex;flex-direction:column;gap:6px}
+.nol b{color:var(--ink);font-weight:600}
+.nol div{display:flex;gap:8px;align-items:baseline}
+.nol .k{transform:translateY(1px)}
 .memo{padding:12px}
-.memo textarea{width:100%;min-height:180px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;resize:vertical}
-.menu{position:relative}
-.menu .pop{position:absolute;right:0;top:36px;z-index:25;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:4px;min-width:200px}
-.menu .pop button{display:flex;width:100%;align-items:center;gap:8px;border:0;background:none;padding:8px 10px;border-radius:6px;cursor:pointer;text-align:left}
-.menu .pop button:hover{background:var(--hover)}
-.menu .pop button:disabled{opacity:.4}
-dialog{border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--ink);padding:0;width:min(420px,calc(100vw - 32px))}
-dialog::backdrop{background:rgba(10,15,25,.45)}
-.dh{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line);font-weight:700}
-.dg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;align-items:center;padding:14px}
-.dg h3{grid-column:1/3;margin:6px 0 0;font-size:11px;color:var(--muted);letter-spacing:.08em}
-.dg input[type=number],.dg select,.dg input[type=text]{width:110px;height:30px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:0 6px}
-.dg input[type=color]{width:30px;height:24px;border:1px solid var(--line);border-radius:6px;padding:0;background:none}
+.memo textarea{width:100%;min-height:220px;border:1px solid var(--line);border-radius:10px;background:var(--sunken);padding:12px;resize:vertical}
+
+/* popover, dialog, toast */
+.pop{position:absolute;z-index:40;top:calc(var(--hdr) - 4px);right:max(16px,env(safe-area-inset-right,0px));background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:6px;min-width:220px}
+.pop button{display:flex;width:100%;align-items:center;gap:10px;border:0;background:none;padding:9px 10px;border-radius:8px;cursor:pointer;text-align:left}
+.pop button:hover{background:var(--hover)}
+.pop button svg{width:16px;height:16px;color:var(--ink2)}
+.pop hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+dialog{border:0;border-radius:16px;background:var(--panel);color:var(--ink);padding:0;width:min(440px,calc(100vw - 32px));box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(8,10,14,.45);backdrop-filter:blur(2px)}
+.dh{display:flex;align-items:center;justify-content:space-between;padding:14px 14px 6px 20px;font-weight:700;font-size:15px}
+.dg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 14px;align-items:center;padding:8px 20px 16px}
+.dg h3{grid-column:1/3;margin:10px 0 0;font-size:11px;font-weight:600;color:var(--ink3);letter-spacing:.06em}
+.dg input[type=number],.dg select,.dg input[type=text]{width:120px;height:32px;border:1px solid var(--line);border-radius:8px;background:var(--sunken);padding:0 8px}
+.dg input[type=color]{width:32px;height:26px;border:1px solid var(--line);border-radius:7px;padding:2px;background:var(--panel);cursor:pointer}
 .dg input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
-.dnote{padding:0 14px 14px;margin:0;color:var(--muted);font-size:11px;line-height:1.6}
-.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:99px;font-size:12px;z-index:40;opacity:0;transition:opacity .2s;pointer-events:none;max-width:calc(100vw - 32px)}
-.toast.show{opacity:1}
-@media (max-width:1180px){.ws{grid-template-columns:220px minmax(0,1fr)}.pane{grid-column:1/3;max-height:none}}
-@media (max-width:760px){
-  .ws{grid-template-columns:minmax(0,1fr)}.pane{grid-column:auto}
-  .files{grid-template-columns:minmax(0,1fr)}
-  .side .docs{display:flex;overflow-x:auto;gap:4px}
-  .side .docs li{flex:none;width:170px}
-  .safe span,.hdr .st{display:none}
-  .stage{height:auto;max-height:72vh;min-height:200px}
+.dnote{display:flex;gap:10px;margin:0 20px 20px;padding:12px;background:var(--accent-soft);border-radius:10px;color:var(--ink2);font-size:12px;line-height:1.6}
+.dnote svg{color:var(--accent);width:16px;height:16px;margin-top:2px}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translate(-50%,8px);background:var(--ink);color:var(--panel);padding:9px 16px;border-radius:99px;font-size:12.5px;font-weight:500;z-index:50;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;max-width:calc(100vw - 32px)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:1200px){.app{grid-template-columns:240px minmax(0,1fr) 300px}}
+@media (max-width:900px){
+  .top{grid-template-columns:auto 1fr auto}.brand b{display:none}.top .seg{justify-self:center}
+  .app{display:flex;flex-direction:column;height:auto}
+  .left{border-right:0;border-bottom:1px solid var(--line)}
+  .left .scroll{overflow:visible}
+  .rows{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}
+  .row{flex:none;width:210px;background:var(--sunken)}
+  .center{height:64vh;min-height:360px}
+  .right{border-left:0;border-top:1px solid var(--line)}
+  .right .scroll{overflow:visible}
+  .lock{display:none!important}
+  .center{height:58vh}
+  .stage{padding:56px 12px 70px}
+  .legend{flex-wrap:nowrap;overflow-x:auto;right:12px}
+  .legend button{flex:none}
 }
-@media (prefers-reduced-motion:reduce){.bar,.toast{transition:none}}
+@media (max-width:520px){.top .seg .tx{display:none}.top .seg button{padding:0 12px}}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}.spin{animation-duration:2s}}
 </style>
 </head>
 <body>
-<header class="hdr">
-  <div class="in wrap">
-    <div class="logo"><i data-i="layers"></i>図面チェック</div>
-    <span class="safe" title="図面は外部に送信されず、この端末の中だけで処理されます"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg><span>端末内で処理</span></span>
-    <div class="st" id="status"></div>
-    <button class="btn icon" id="sampleBtn" title="サンプル" aria-label="サンプルを読み込む" data-i="spark"></button>
-    <button class="btn icon" id="setBtn" title="照合設定" aria-label="照合設定" data-i="sliders"></button>
-    <button class="btn pri" id="run" data-i="play">照合</button>
+<header class="top">
+  <div class="brand"><span class="mark" data-i="layers"></span><b>図面チェック</b></div>
+  <div class="seg" role="tablist" aria-label="表示">
+    <button id="mOv" class="on" role="tab" data-i="layers" title="重ね合わせ"><span class="tx">重ね合わせ</span></button>
+    <button id="mSg" role="tab" data-i="file" title="図面ごと"><span class="tx">図面ごと</span></button>
   </div>
-  <div class="bar" id="bar"></div>
+  <div class="acts">
+    <span class="ib lock" title="図面は送信されず、この端末の中だけで処理されます" data-i="lock" aria-label="端末内で処理"></span>
+    <button class="ib" id="setBtn" title="設定" aria-label="設定" data-i="sliders"></button>
+    <button class="ib" id="dlBtn" title="保存" aria-label="保存" data-i="dl" disabled></button>
+    <button class="go" id="run"><span id="runI"></span><span id="runL">照合</span></button>
+  </div>
 </header>
+<div class="pop" id="dlPop" hidden>
+  <button data-dl="pdf" data-i="file">この図面のPDF</button>
+  <button data-dl="pdfs" data-i="files">全図面のPDF</button>
+  <button data-dl="png" data-i="image">重ね合わせ画像</button>
+  <hr>
+  <button data-dl="txt" data-i="text">レポート</button>
+  <button data-dl="csv" data-i="table">一覧（CSV）</button>
+  <button data-dl="copy" data-i="copy">レポートをコピー</button>
+</div>
 
-<section class="files wrap" aria-label="ファイル">
-  <label class="drop" id="dropM" title="完成図（基準）のPDF">
-    <span class="lbl">基準</span>
-    <span class="chips" id="listM" data-empty="完成図PDFをドロップ"></span>
-    <span class="btn icon add" data-i="plus" aria-hidden="true"></span>
-    <input id="fileM" type="file" accept="application/pdf,.pdf">
-  </label>
-  <label class="drop" id="dropT" title="照合する図面のPDF（複数可）">
-    <span class="lbl">比較</span>
-    <span class="chips" id="listT" data-empty="意匠図・構造図・施工図のPDFをドロップ（複数可）"></span>
-    <span class="btn icon add" data-i="plus" aria-hidden="true"></span>
-    <input id="fileT" type="file" accept="application/pdf,.pdf" multiple>
-  </label>
-</section>
-
-<main class="ws wrap">
-  <aside class="card side">
-    <div class="kpi" id="kpi"></div>
-    <ul class="docs" id="docs"></ul>
+<main class="app">
+  <aside class="col left">
+    <div class="ph"><h2>図面</h2><span class="n" id="nDocs"></span><span class="sp"></span><button class="ib" id="clearBtn" title="すべて削除" aria-label="すべて削除" data-i="trash"></button></div>
+    <div class="scroll">
+      <div class="stats" id="stats" hidden></div>
+      <div class="cap">基準</div>
+      <div id="base"></div>
+      <div class="cap">比較</div>
+      <ul class="rows" id="docs"></ul>
+      <label class="add" id="addT" data-i="plus">PDFを追加<input id="fileT" type="file" accept="application/pdf,.pdf" multiple></label>
+    </div>
   </aside>
 
-  <section class="card view">
-    <div class="tb">
-      <div class="seg" role="tablist">
-        <button id="mOv" class="on" role="tab" data-i="layers">重ね</button>
-        <button id="mSg" role="tab" data-i="file">単独</button>
-      </div>
-      <button class="btn icon" id="prev" aria-label="前のページ" data-i="left"></button>
-      <span class="num" id="pgl">-</span>
-      <button class="btn icon" id="next" aria-label="次のページ" data-i="right"></button>
-      <span class="sp"></span>
-      <div class="flt" id="flt"></div>
-      <button class="btn icon" id="zo" aria-label="縮小" data-i="minus"></button>
-      <span class="num" id="zl">100%</span>
-      <button class="btn icon" id="zi" aria-label="拡大" data-i="plus"></button>
-      <div class="menu">
-        <button class="btn icon" id="dlBtn" aria-label="保存" title="保存" data-i="dl"></button>
-        <div class="pop" id="dlPop" hidden>
-          <button data-dl="pdf" data-i="file">この図面のPDF</button>
-          <button data-dl="pdfs" data-i="file">全図面のPDF</button>
-          <button data-dl="png" data-i="layers">重ね合わせ画像</button>
-          <button data-dl="txt" data-i="file">レポート（.txt）</button>
-          <button data-dl="csv" data-i="file">一覧（.csv）</button>
-          <button data-dl="copy" data-i="copy">レポートをコピー</button>
-        </div>
-      </div>
+  <section class="center" id="center">
+    <div class="stage" id="stage"><canvas id="ov"></canvas><canvas id="cv" hidden></canvas></div>
+    <div class="float legend" id="flt" hidden></div>
+    <div class="float dock" id="dock" hidden>
+      <button class="ib" id="prev" aria-label="前のページ" data-i="left"></button><span class="v" id="pgl">1/1</span><button class="ib" id="next" aria-label="次のページ" data-i="right"></button>
+      <span class="div"></span>
+      <button class="ib" id="zo" aria-label="縮小" data-i="minus"></button><span class="v" id="zl">100%</span><button class="ib" id="zi" aria-label="拡大" data-i="plus"></button>
+      <button class="ib" id="zf" aria-label="全体表示" title="全体表示" data-i="fit"></button>
     </div>
-    <div class="stagewrap">
-      <div class="stage" id="stage"><canvas id="ov"></canvas><canvas id="cv" hidden></canvas></div>
-      <div class="tip" id="tip" hidden></div>
+    <div class="float tip" id="tip" hidden></div>
+    <div class="hero" id="hero">
+      <div class="box">
+        <span class="ic" data-i="upload"></span>
+        <h2>PDFをドロップ</h2>
+        <p>完成図（基準）と、照合する図面を追加します</p>
+        <div class="b">
+          <label class="pb pri" data-i="plus">完成図<input id="fileM" type="file" accept="application/pdf,.pdf"></label>
+          <label class="pb" data-i="plus">照合する図面<input id="fileT2" type="file" accept="application/pdf,.pdf" multiple></label>
+        </div>
+        <button class="link" id="sampleBtn">サンプルで試す</button>
+      </div>
     </div>
   </section>
 
-  <aside class="card pane">
-    <div class="tabs" role="tablist">
-      <button id="tIss" class="on" role="tab">指摘<b id="nIss">0</b></button>
+  <aside class="col right">
+    <div class="rt"><div class="seg" role="tablist">
+      <button id="tIss" class="on" role="tab">指摘 <b id="nIss"></b></button>
       <button id="tLy" role="tab">レイヤー</button>
       <button id="tMemo" role="tab">メモ</button>
-    </div>
-    <div class="pbody" id="pIss"></div>
-    <div class="pbody" id="pLy" hidden></div>
-    <div class="pbody memo" id="pMemo" hidden><textarea id="memo" placeholder="この図面へのメモ（レポートに追記）"></textarea></div>
+    </div></div>
+    <div class="scroll" id="pIss"></div>
+    <div class="scroll" id="pLy" hidden></div>
+    <div class="scroll memo" id="pMemo" hidden><textarea id="memo" placeholder="この図面へのメモ（レポートに追記されます）"></textarea></div>
   </aside>
 </main>
 
 <dialog id="dlg">
-  <div class="dh">照合設定<button class="btn icon" id="dlgX" aria-label="閉じる" data-i="x"></button></div>
+  <div class="dh">設定<button class="ib" id="dlgX" aria-label="閉じる" data-i="x"></button></div>
   <div class="dg">
     <h3>色</h3>
-    <label for="cNg">不一致（全図面共通）</label><input id="cNg" type="color" value="#ff2020">
-    <label for="cWarn">要確認</label><input id="cWarn" type="color" value="#ffb000">
-    <label for="cNone">完成図になし</label><input id="cNone" type="color" value="#a78bfa">
+    <label for="cNg">不一致（全図面共通）</label><input id="cNg" type="color" value="#e5484d">
+    <label for="cWarn">要確認</label><input id="cWarn" type="color" value="#f5a524">
+    <label for="cNone">完成図になし</label><input id="cNone" type="color" value="#9aa4b2">
     <h3>照合</h3>
     <label for="tol">許容差（±）</label><input id="tol" type="number" min="0" step="1" value="0">
     <label for="minDig">最小桁数</label><input id="minDig" type="number" min="1" max="6" value="2">
     <label for="posR">位置の探索範囲（倍）</label><input id="posR" type="number" min="0.5" max="5" step="0.5" value="1">
     <label for="excl">除外する数値</label><input id="excl" type="text" placeholder="100, 2026">
     <label for="codes">記号付き番号も照合（X1・D13）</label><input id="codes" type="checkbox">
-    <h3>OCR（画像PDF）</h3>
+    <h3>OCR（画像のPDF）</h3>
     <label for="ocrMode">使用</label><select id="ocrMode"><option value="auto">自動</option><option value="always">常に</option><option value="off">使わない</option></select>
     <label for="ocrLang">言語</label><select id="ocrLang"><option value="eng">英数字</option><option value="jpn+eng">日本語＋英数字</option></select>
-    <label for="ocrRot">縦書き寸法も読む</label><input id="ocrRot" type="checkbox" checked>
+    <label for="ocrRot">縦書きの寸法も読む</label><input id="ocrRot" type="checkbox" checked>
     <label for="ocrVerify">数値を2回読んで確認</label><input id="ocrVerify" type="checkbox" checked>
     <label for="ocrConf">信頼度しきい値（%）</label><input id="ocrConf" type="number" min="0" max="100" value="80">
   </div>
-  <p class="dnote">図面はアップロードされず、この端末のブラウザ内だけで処理されます。外部との通信は、照合に使う部品（ライブラリ）とOCRの文字データの読み込みだけです。</p>
+  <p class="dnote"><span data-i="lock"></span><span>図面はアップロードされず、この端末のブラウザ内だけで処理されます。外部との通信は部品とOCRの文字データの読み込みだけです。</span></p>
 </dialog>
 <div class="toast" id="toast" role="status"></div>
 
@@ -274,12 +326,16 @@ const PDF_OPTS={isEvalSupported:false,enableXfa:false,stopAtErrors:false};
 const MAX_BYTES=300*1024*1024;
 const TESS_SRC='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 const TESS_SRI='sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F';
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
 
 const $=s=>document.querySelector(s);
 const I={
   layers:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
   file:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
-  spark:'<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>',
+  files:'<path d="M8 3h7l4 4v11H8z"/><path d="M5 7v14h11"/>',
+  image:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 5 5 3-3 5 5"/>',
+  text:'<path d="M6 3h8l4 4v14H6z"/><path d="M9 12h6M9 16h6"/>',
+  table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/>',
   sliders:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   play:'<path d="M7 5l12 7-12 7z" fill="currentColor" stroke="none"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',minus:'<path d="M5 12h14"/>',
@@ -291,16 +347,20 @@ const I={
   eyeoff:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><path d="M3 3l18 18"/>',
   marker:'<path d="M15 4l5 5-9 9H6v-5z"/><path d="M4 20h16"/>',
   mirror:'<path d="M12 3v18M8 7L4 12l4 5M16 7l4 5-4 5"/>',ban:'<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>',
+  lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+  trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  fit:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  upload:'<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+  check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
 };
 const svg=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
 document.querySelectorAll('[data-i]').forEach(e=>e.insertAdjacentHTML('afterbegin',svg(e.dataset.i)));
 
-pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
-const PALETTE=['#1f6feb','#18a058','#8a3ffc','#00a3b8','#d63aa0','#8a5a1e','#4d7c0f','#3b4fd6','#d97706','#0f766e','#6d4fa0','#0369a1','#9d174d','#65a30d'];
+const PALETTE=['#3e63dd','#30a46c','#8e4ec6','#0894b3','#d6409f','#ad7f00','#12a594','#5b5bd6','#c2410c','#0d74ce','#6e56cf','#2f8f3a'];
 const KINDS=['意匠','構造','施工','設備','電気','他'];
-const ST_LABEL={ok:'一致',ng:'不一致',warn:'要確認',none:'なし'};
-const MASTER_TINT='#4a525c';
-const S={master:null,targets:[],done:false,mode:'ov',tab:'iss',filter:new Set(['ok','ng','warn','none']),
+const ST_LABEL={ok:'一致',ng:'不一致',warn:'要確認',none:'完成図になし'};
+const MASTER_TINT='#4b5563';
+const S={master:null,targets:[],done:false,stale:false,mode:'ov',tab:'iss',filter:new Set(['ok','ng','warn','none']),
   view:{id:null,page:1,zoom:1,sel:null},memo:{},ov:{page:1,zoom:1,mode:'tint',layers:[],cache:new Map(),sel:null}};
 let uid=0;
 
@@ -312,64 +372,48 @@ const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 const short=n=>n.replace(/\.pdf$/i,'');
 let toastT;function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>e.classList.remove('show'),2600);}
-function setStatus(t,p){$('#status').textContent=t;if(p!=null)$('#bar').style.width=(p>=1?0:p*100)+'%';}
+function setStatus(t,p){
+  const b=$('#run');b.title=t||'';
+  if(p!=null&&p<1){$('#runI').innerHTML='<span class="spin"></span>';$('#runL').textContent=Math.round(p*100)+'%';}
+  else{$('#runI').innerHTML=svg('play');$('#runL').textContent='照合';}
+}
 
-/* ファイル入力 */
+/* ファイル */
 function guessKind(n){
   if(/意匠|^A[-_ ]/i.test(n))return'意匠';if(/構造|^S[-_ ]/i.test(n))return'構造';
   if(/設備|^M[-_ ]|空調|衛生/i.test(n))return'設備';if(/電気|^E[-_ ]/i.test(n))return'電気';return'施工';
 }
 function newDoc(name,bytes,role,sample){
+  const used=new Set(S.targets.map(t=>t.color));
   return{id:++uid,name,bytes,role,sample:!!sample,kind:role==='master'?'完成図':guessKind(name),
-    color:PALETTE[S.targets.length%PALETTE.length],pdf:null,pages:[],stats:null,comment:'',summary:''};
+    color:PALETTE.find(c=>!used.has(c))||PALETTE[S.targets.length%PALETTE.length],pdf:null,pages:[],stats:null,comment:'',summary:''};
 }
 function isPdf(b){const n=Math.min(b.length,1024);for(let i=0;i<n-4;i++)if(b[i]===0x25&&b[i+1]===0x50&&b[i+2]===0x44&&b[i+3]===0x46)return true;return false;}
+const looksMaster=n=>/完成|竣工|as[-_ ]?built/i.test(n);
 async function readFiles(files,role){
-  let skipped=0;
+  let skipped=0;const ok=[];
   for(const f of files){
     if(f.size>MAX_BYTES){skipped++;continue;}
     const b=new Uint8Array(await f.arrayBuffer());
     if(!isPdf(b)){skipped++;continue;}  // 拡張子ではなく中身でPDFか確認
-    if(role==='master')S.master=newDoc(f.name,b,'master');else S.targets.push(newDoc(f.name,b,'target'));
+    ok.push([f.name,b]);
   }
+  if(role==='auto'){ // 名前から完成図を推定（基準が未設定のとき）
+    const i=S.master?-1:ok.findIndex(([n])=>looksMaster(n));
+    ok.forEach(([n,b],k)=>{if(k===i)S.master=newDoc(n,b,'master');else S.targets.push(newDoc(n,b,'target'));});
+  }else for(const[n,b]of ok){if(role==='master')S.master=newDoc(n,b,'master');else S.targets.push(newDoc(n,b,'target'));}
   if(skipped)toast(`${skipped}件はPDFでない、または大きすぎるため除外`);
-  S.done=false;renderFiles();
+  if(ok.length){S.stale=S.done;if(!S.done&&S.master&&S.targets.length)run();else refresh();}
 }
-function setupDrop(id,inp,role){
-  const d=$(id);
-  $(inp).addEventListener('change',e=>{const fs=[...e.target.files];e.target.value='';readFiles(fs,role);});
-  ['dragenter','dragover'].forEach(t=>d.addEventListener(t,e=>{e.preventDefault();d.classList.add('over');}));
-  ['dragleave','drop'].forEach(t=>d.addEventListener(t,e=>{e.preventDefault();d.classList.remove('over');}));
-  d.addEventListener('drop',e=>readFiles([...e.dataTransfer.files],role));
-}
-setupDrop('#dropM','#fileM','master');setupDrop('#dropT','#fileT','target');
-function renderFiles(){
-  const m=S.master;
-  $('#listM').innerHTML=m?`<span class="chip" title="${esc(m.name)}"><span class="dot" style="background:${MASTER_TINT}"></span><span class="n">${esc(short(m.name))}</span><button data-del="m" aria-label="削除">${svg('x')}</button></span>`:'';
-  $('#listT').innerHTML=S.targets.map((t,i)=>`<span class="chip" title="${esc(t.name)}">
-    <input type="color" id="col${t.id}" value="${t.color}" data-col="${i}" aria-label="一致の色">
-    <span class="n">${esc(short(t.name))}</span>
-    <select id="kind${t.id}" data-kind="${i}" aria-label="種別">${KINDS.map(k=>`<option${k===t.kind?' selected':''}>${k}</option>`).join('')}</select>
-    <button data-del="${i}" aria-label="削除">${svg('x')}</button></span>`).join('');
-}
-// チップ内の操作でファイル選択が開かないようにする
-['#listM','#listT'].forEach(s=>$(s).addEventListener('click',e=>{if(e.target.closest('input,select,button'))e.preventDefault();}));
-document.addEventListener('click',e=>{
-  const d=e.target.closest('[data-del]');if(!d)return;
-  e.preventDefault();e.stopPropagation();
-  if(d.dataset.del==='m')S.master=null;else S.targets.splice(+d.dataset.del,1);
-  S.done=false;renderFiles();
-},true);
-['#listT'].forEach(s=>$(s).addEventListener('click',e=>{const t=e.target;if(t.matches('input[type=color]'))t.showPicker?.();}));
-document.addEventListener('input',e=>{
-  const t=e.target;
-  if(t.dataset.col!==undefined){S.targets[+t.dataset.col].color=t.value;S.ov.cache.clear();if(S.done)refresh();}
-  if(t.dataset.kind!==undefined){S.targets[+t.dataset.kind].kind=t.value;if(S.done){buildComments();renderPane();}}
-  if(['cNg','cWarn','cNone'].includes(t.id)&&S.done)refresh();
-  if(t.id==='memo'&&S.view.id!=null)S.memo[S.view.id]=t.value;
-});
-$('#setBtn').onclick=()=>{const d=$('#dlg');if(d.showModal)d.showModal();else d.setAttribute('open','');};
-$('#dlgX').onclick=()=>{const d=$('#dlg');if(d.close)d.close();else d.removeAttribute('open');};
+const pick=(sel,role)=>$(sel).addEventListener('change',e=>{const fs=[...e.target.files];e.target.value='';readFiles(fs,role);});
+pick('#fileM','master');pick('#fileT','target');pick('#fileT2','target');
+let dragN=0;
+document.addEventListener('dragenter',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files')){dragN++;document.body.classList.add('drag');}});
+document.addEventListener('dragleave',()=>{if(--dragN<=0){dragN=0;document.body.classList.remove('drag');}});
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();dragN=0;document.body.classList.remove('drag');
+  const fs=[...(e.dataTransfer?e.dataTransfer.files:[])];if(!fs.length)return;
+  readFiles(fs,e.target.closest('#base')?'master':'auto');});
 
 /* 文字抽出（テキストレイヤー） */
 const mctx=document.createElement('canvas').getContext('2d');mctx.font='100px sans-serif';
@@ -712,13 +756,6 @@ function issueText(t){
   if(t.chain)s+='・'+chainText(t.chain);
   return s;
 }
-function shortIssue(t){
-  const d=t.ref&&t.ref.value!=null?t.value-t.ref.value:0,df=d?`${d>0?'+':''}${fmt(d)}`:'';
-  if(t.status==='ng')return{d:`→ ${t.ref.raw}${t.pos?'':'?'}`,df,b:isSus(t)?'誤記?':''};
-  if(t.status==='warn')return{d:`OCR ${Math.round(t.conf*100)}%`,df:'',b:''};
-  if(t.status==='none')return{d:t.other?`別の値 ${t.other.raw}`:'完成図になし',df:'',b:''};
-  return{d:'位置ずれ',df:'',b:''};
-}
 function buildComments(){
   const m=S.master;
   for(const d of S.targets){
@@ -744,7 +781,7 @@ function buildComments(){
   }
 }
 
-/* 実行 */
+
 function getCfg(){
   const n=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d;};
   return{tol:n('#tol',0),minDig:n('#minDig',2),excl:new Set($('#excl').value.split(/[,、\s]+/).map(x=>parseFloat(x.replace(/,/g,''))).filter(isFinite)),
@@ -770,60 +807,112 @@ async function run(){
 }
 $('#run').onclick=run;
 
+
+
 /* 画面 */
 function docById(id){return S.master&&S.master.id===id?S.master:S.targets.find(t=>t.id===id);}
 const colOf=k=>k==='ng'?$('#cNg').value:k==='warn'?$('#cWarn').value:k==='none'?$('#cNone').value:'';
 function tokColor(d,t){
-  if(d.role==='master')return t.used?'#9aa5b1':(t.chain||t.suspect)?colOf('ng'):null;
+  if(d.role==='master')return t.used?'#9aa4b2':(t.chain||t.suspect)?colOf('ng'):null;
   return t.status==='ok'?d.color:colOf(t.status);
 }
-function refresh(){renderSide();renderToolbar();renderPane();draw();}
-function renderSide(){
-  if(!S.done){$('#kpi').innerHTML='';$('#docs').innerHTML='<li class="empty" style="display:block;cursor:default">PDFを追加して照合</li>';return;}
-  const T=S.targets.reduce((a,d)=>{for(const k of['total','ok','ng','warn','none'])a[k]+=d.stats[k];return a;},{total:0,ok:0,ng:0,warn:0,none:0});
-  $('#kpi').innerHTML=`<div><b style="color:${colOf('ng')}">${T.ng}</b><span>不一致</span></div><div><b>${T.total?(T.ok/T.total*100).toFixed(1):0}<small style="font-size:12px">%</small></b><span>一致率</span></div>
-    <div><b style="color:${colOf('warn')}">${T.warn}</b><span>要確認</span></div><div><b style="color:${colOf('none')}">${T.none}</b><span>完成図になし</span></div>`;
-  const row=d=>{
-    const sel=d.id===S.view.id&&S.mode==='sg'?'sel':'';
-    if(d.role==='master')return`<li data-doc="${d.id}" class="${sel}" title="${esc(d.name)}"><span class="dot" style="background:${MASTER_TINT}"></span><span class="nm">${esc(short(d.name))}</span><span class="ovi">基準</span><span class="meta"><span class="tag">${esc(d.summary)}</span></span></li>`;
-    const s=d.stats,w=k=>s.total?s[k]/s.total*100:0,al=d.pages.map(p=>p.align),ok=al.filter(a=>a.ok);
-    const ic=!ok.length?`<span class="ovi" title="重ねない：${esc(al[0].reason)}">${svg('ban')}</span>`:ok.some(a=>a.mirror)?`<span class="ovi" title="左右反転して重ね合わせ">${svg('mirror')}</span>`:`<span class="ovi" title="重ね合わせ">${svg('layers')}</span>`;
-    return`<li data-doc="${d.id}" class="${sel}" title="${esc(d.name)}"><span class="dot" style="background:${d.color}"></span><span class="nm">${esc(short(d.name))}</span>
-      ${s.ng?`<span class="ng-n" style="background:${colOf('ng')}">${s.ng}</span>`:`<span class="ovi" style="color:var(--ok)">✓</span>`}
-      <span class="meta">${ic}<span class="sbar"><i style="width:${w('ok')}%;background:${d.color}"></i><i style="width:${w('ng')}%;background:${colOf('ng')}"></i><i style="width:${w('warn')}%;background:${colOf('warn')}"></i><i style="width:${w('none')}%;background:${colOf('none')}"></i></span><span>${(s.rate*100).toFixed(0)}%</span></span></li>`;
-  };
-  $('#docs').innerHTML=[S.master,...S.targets].map(row).join('');
+function refresh(){
+  $('#hero').hidden=S.done;$('#flt').hidden=$('#dock').hidden=!S.done;$('#dlBtn').disabled=!S.done;
+  $('#run').classList.toggle('stale',S.stale);
+  renderSide();renderToolbar();renderPane();draw();
 }
-$('#docs').addEventListener('click',e=>{const r=e.target.closest('[data-doc]');if(!r||!S.done)return;S.view.id=+r.dataset.doc;S.view.page=1;S.view.sel=null;setMode('sg');});
-function setMode(m){S.mode=m;$('#mOv').classList.toggle('on',m==='ov');$('#mSg').classList.toggle('on',m==='sg');$('#ov').hidden=m!=='ov';$('#cv').hidden=m!=='sg';$('#tip').hidden=true;refresh();}
+function viewIcon(d){
+  const al=d.pages.map(p=>p.align).filter(Boolean);if(!al.length)return'';
+  const ok=al.filter(a=>a.ok);
+  if(!ok.length)return`<span title="重ねない：${esc(al[0].reason)}">${svg('ban')}</span>`;
+  return ok.some(a=>a.mirror)?`<span title="左右反転して重ねる">${svg('mirror')}</span>`:`<span title="重ねる">${svg('layers')}</span>`;
+}
+function renderSide(){
+  const m=S.master,n=(m?1:0)+S.targets.length;$('#nDocs').textContent=n||'';
+  if(S.done){
+    const T=S.targets.reduce((a,d)=>{for(const k of['total','ok','ng','warn'])a[k]+=d.stats[k];return a;},{total:0,ok:0,ng:0,warn:0});
+    $('#stats').hidden=false;
+    $('#stats').innerHTML=`<div class="stat"><b style="color:${colOf('ng')}">${T.ng}</b><span>不一致</span></div><div class="stat"><b style="color:${T.warn?colOf('warn'):'inherit'}">${T.warn}</b><span>要確認</span></div><div class="stat"><b>${T.total?Math.round(T.ok/T.total*100):0}<small style="font-size:12px;font-weight:600">%</small></b><span>一致率</span></div>`;
+  }else $('#stats').hidden=true;
+  const sel=d=>d.id===S.view.id&&S.mode==='sg'&&S.done?' sel':'';
+  $('#base').innerHTML=m?`<ul class="rows"><li class="row${sel(m)}" data-doc="${m.id}" title="${esc(m.name)}"><span class="sw" style="--c:${MASTER_TINT}"></span><span class="nm">${esc(short(m.name))}</span>
+      <span class="end"><button class="del" data-del="m" aria-label="削除">${svg('x')}</button></span>
+      <span class="sub">${S.done?esc(m.summary):'基準'}</span></li></ul>`
+    :`<label class="slot" data-i="plus">完成図を追加<input id="fileM2" type="file" accept="application/pdf,.pdf"></label>`;
+  if(!m){$('#base .slot').insertAdjacentHTML('afterbegin',svg('plus'));$('#base .slot svg+svg')?.remove();pick('#fileM2','master');}
+  $('#docs').innerHTML=S.targets.map((d,i)=>{
+    const s=d.stats,done=S.done&&s,w=k=>done&&s.total?s[k]/s.total*100:0;
+    const end=done?(s.ng?`<span class="cnt" style="background:${colOf('ng')}">${s.ng}</span>`:`<span class="okc" title="不一致なし">${svg('check')}</span>`):'';
+    const view=done?[...new Set(d.pages.map(p=>p.view?p.view.name:''))].filter(Boolean).join('・'):'';
+    return`<li class="row${sel(d)}" data-doc="${d.id}" title="${esc(d.name)}">
+      <span class="sw" style="--c:${d.color}"><input type="color" value="${d.color}" data-col="${i}" aria-label="一致の色"></span>
+      <span class="nm">${esc(short(d.name))}</span>
+      <span class="end">${end}<button class="del" data-del="${i}" aria-label="削除">${svg('x')}</button></span>
+      <span class="sub"><select data-kind="${i}" aria-label="種別">${KINDS.map(k=>`<option${k===d.kind?' selected':''}>${k}</option>`).join('')}</select>${view?'· '+esc(view):''} ${done?viewIcon(d):''}</span>
+      ${done?`<span class="meter"><i style="width:${w('ok')}%;background:${d.color}"></i><i style="width:${w('ng')}%;background:${colOf('ng')}"></i><i style="width:${w('warn')}%;background:${colOf('warn')}"></i><i style="width:${w('none')}%;background:${colOf('none')}"></i></span>`:''}
+    </li>`;}).join('');
+}
+$('.left').addEventListener('click',e=>{
+  const del=e.target.closest('[data-del]');
+  if(del){e.preventDefault();if(del.dataset.del==='m')S.master=null;else S.targets.splice(+del.dataset.del,1);
+    if(!S.master||!S.targets.length){S.done=false;S.stale=false;}else S.stale=S.done;refresh();return;}
+  if(e.target.closest('input,select'))return;
+  const r=e.target.closest('[data-doc]');if(!r||!S.done)return;
+  S.view.id=+r.dataset.doc;S.view.page=1;S.view.sel=null;S.view.zoom=1;setMode('sg');
+});
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(t.dataset.col!==undefined){S.targets[+t.dataset.col].color=t.value;S.ov.cache.clear();if(S.done)refresh();else renderSide();}
+  if(t.dataset.kind!==undefined){S.targets[+t.dataset.kind].kind=t.value;if(S.done){buildComments();renderPane();}}
+  if(['cNg','cWarn','cNone'].includes(t.id)&&S.done)refresh();
+  if(t.id==='memo'&&S.view.id!=null)S.memo[S.view.id]=t.value;
+});
+$('#clearBtn').onclick=()=>{if(!S.master&&!S.targets.length)return;S.master=null;S.targets=[];S.done=false;S.stale=false;S.memo={};S.ov.layers=[];S.ov.cache.clear();S.ov.vpM=null;pageCanvas=null;
+  cv.width=cv.height=0;ovc.width=ovc.height=0;$('#tip').hidden=true;refresh();toast('すべて削除しました');};
+$('#setBtn').onclick=()=>{const d=$('#dlg');d.showModal?d.showModal():d.setAttribute('open','');};
+$('#dlgX').onclick=()=>{const d=$('#dlg');d.close?d.close():d.removeAttribute('open');};
+$('#dlg').addEventListener('close',()=>{if(S.done)S.stale=true,$('#run').classList.add('stale');});
+
+function setMode(m){S.mode=m;$('#mOv').classList.toggle('on',m==='ov');$('#mSg').classList.toggle('on',m==='sg');$('#ov').hidden=m!=='ov';$('#cv').hidden=m!=='sg';$('#tip').hidden=true;
+  if(m==='sg'&&!docById(S.view.id))S.view.id=S.targets[0]&&S.targets[0].id;refresh();}
 $('#mOv').onclick=()=>setMode('ov');$('#mSg').onclick=()=>setMode('sg');
 function renderToolbar(){
   const d=docById(S.view.id);
   if(S.mode==='ov'){const n=S.master&&S.master.pdf?S.master.pdf.numPages:0;$('#pgl').textContent=n?`${S.ov.page}/${n}`:'-';$('#zl').textContent=Math.round(S.ov.zoom*100)+'%';}
   else{const n=d&&d.pdf?d.pdf.numPages:0;$('#pgl').textContent=n?`${S.view.page}/${n}`:'-';$('#zl').textContent=Math.round(S.view.zoom*100)+'%';}
+  if(!S.done)return;
   const cnt={ok:0,ng:0,warn:0,none:0};
-  if(S.done){const src=S.mode==='ov'?layersOnPage().filter(l=>!l.master&&l.visible).map(l=>l.doc.pages[l.page-1]):d&&d.role!=='master'?[d.pages[S.view.page-1]].filter(Boolean):[];
-    src.forEach(pg=>pg.nums.forEach(t=>cnt[t.status]++));}
-  const okc=S.mode==='sg'&&d&&d.role!=='master'?d.color:'#94a3b8';
-  $('#flt').innerHTML=[['ok','一致',okc],['ng','不一致',colOf('ng')],['warn','要確認',colOf('warn')],['none','なし',colOf('none')]]
-    .map(([k,l,c])=>`<button data-f="${k}" class="${S.filter.has(k)?'':'off'}" title="${l}の表示切替" aria-pressed="${S.filter.has(k)}"><span class="dot" style="background:${c}"></span>${l}<b>${cnt[k]}</b></button>`).join('');
+  const src=S.mode==='ov'?layersOnPage().filter(l=>!l.master&&l.visible).map(l=>l.doc.pages[l.page-1]):d&&d.role!=='master'?[d.pages[S.view.page-1]].filter(Boolean):[];
+  src.forEach(pg=>pg.nums.forEach(t=>cnt[t.status]++));
+  const okc=S.mode==='sg'&&d&&d.role!=='master'?d.color:`conic-gradient(${S.targets.slice(0,4).map(t=>t.color).join(',')})`;
+  $('#flt').innerHTML=[['ok','一致',okc],['ng','不一致',colOf('ng')],['warn','要確認',colOf('warn')],['none','完成図になし',colOf('none')]]
+    .map(([k,l,c])=>`<button data-f="${k}" class="${S.filter.has(k)?'':'off'}" aria-pressed="${S.filter.has(k)}" title="表示切替"><span class="k" style="background:${c}"></span>${l}<b>${cnt[k]}</b></button>`).join('');
 }
 $('#flt').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;const k=b.dataset.f;S.filter.has(k)?S.filter.delete(k):S.filter.add(k);renderToolbar();S.mode==='ov'?composeOverlay():drawMarks();});
 $('#prev').onclick=()=>{if(S.mode==='ov'){if(S.ov.page>1){S.ov.page--;S.ov.sel=null;refresh();}}else if(S.view.page>1){S.view.page--;S.view.sel=null;refresh();}};
 $('#next').onclick=()=>{if(S.mode==='ov'){if(S.master&&S.ov.page<S.master.pages.length){S.ov.page++;S.ov.sel=null;refresh();}}else{const d=docById(S.view.id);if(d&&S.view.page<d.pages.length){S.view.page++;S.view.sel=null;refresh();}}};
-$('#zi').onclick=()=>{const z=S.mode==='ov'?S.ov:S.view;z.zoom=Math.min(6,z.zoom*1.5);draw();};
-$('#zo').onclick=()=>{const z=S.mode==='ov'?S.ov:S.view;z.zoom=Math.max(0.5,z.zoom/1.5);draw();};
+const Z=()=>S.mode==='ov'?S.ov:S.view;
+$('#zi').onclick=()=>{Z().zoom=Math.min(8,Z().zoom*1.4);draw();};
+$('#zo').onclick=()=>{Z().zoom=Math.max(0.4,Z().zoom/1.4);draw();};
+$('#zf').onclick=()=>{Z().zoom=1;draw();};
 function draw(){if(!S.done)return;S.mode==='ov'?drawOverlay():showPage();}
 
-/* 右ペイン */
+/* 右パネル */
 function setTab(t){S.tab=t;renderPane();}
 $('#tIss').onclick=()=>setTab('iss');$('#tLy').onclick=()=>setTab('ly');$('#tMemo').onclick=()=>setTab('memo');
+function shortIssue(t){
+  const d=t.ref&&t.ref.value!=null?t.value-t.ref.value:0,df=d?`${d>0?'+':''}${fmt(d)}`:'';
+  if(t.status==='ng')return{d:`→ ${t.ref.raw}${t.pos?'':'?'}`,df,b:isSus(t)?'完成図の誤記?':''};
+  if(t.status==='warn')return{d:`読取 ${Math.round(t.conf*100)}%`,df:'',b:''};
+  if(t.status==='none')return{d:t.other?`別の値 ${t.other.raw}`:'完成図になし',df:'',b:''};
+  return{d:'位置ずれ',df:'',b:''};
+}
 function issuesFor(d){
   const items=[],all=d.pages.flatMap(p=>p.nums);
   d.pages.forEach(pg=>pg.chainIssues.forEach(c=>items.push({t:c.total,k:'ng',d:`Σ ${fmt(c.sum)} ≠ ${c.total.raw}`,df:'',b:'合計'})));
   if(d.role==='master'){
     all.filter(t=>t.suspect).forEach(t=>items.push({t,k:'ng',d:`他${t.suspect.n}枚は ${fmt(t.suspect.v)}`,df:'',b:'誤記?'}));
-    all.filter(t=>!t.used).forEach(t=>items.push({t,k:'warn',d:'未照合',df:'',b:''}));
+    all.filter(t=>!t.used).forEach(t=>items.push({t,k:'none',d:'どの図面とも未照合',df:'',b:''}));
     return items;
   }
   for(const k of['ng','warn','none'])all.filter(t=>t.status===k).forEach(t=>items.push({t,k,...shortIssue(t)}));
@@ -833,19 +922,18 @@ function issuesFor(d){
 function renderPane(){
   const P={iss:['#tIss','#pIss'],ly:['#tLy','#pLy'],memo:['#tMemo','#pMemo']};
   for(const k in P){$(P[k][0]).classList.toggle('on',S.tab===k);$(P[k][1]).hidden=S.tab!==k;}
-  if(!S.done){$('#pIss').innerHTML='<div class="empty">照合すると指摘が表示されます</div>';$('#nIss').textContent='0';$('#pLy').innerHTML='';return;}
-  // 重ねモードは全図面、単独モードは選択した図面の指摘
+  if(!S.done){$('#pIss').innerHTML='<div class="none-msg">照合すると、ここに指摘が並びます</div>';$('#nIss').textContent='';$('#pLy').innerHTML='';return;}
   const docs=S.mode==='ov'?S.targets:[docById(S.view.id)];
   let html='',n=0;S.issueList=[];
   for(const d of docs){
-    const items=issuesFor(d);n+=items.length;
-    if(S.mode==='sg')html+=`<div class="sum"><div class="t"><span class="dot" style="background:${d.role==='master'?MASTER_TINT:d.color}"></span><span>${esc(short(d.name))}</span></div><div class="m">${esc(d.summary)}</div><details><summary>詳細</summary><pre>${esc(d.comment)}</pre></details></div>`;
-    else if(items.length)html+=`<div class="sum" style="padding:8px 12px"><div class="t" style="font-size:12px"><span class="dot" style="background:${d.color}"></span><span>${esc(short(d.name))}</span><span style="color:var(--muted);font-weight:400">${items.length}</span></div></div>`;
-    html+='<ul class="iss">'+items.slice(0,600).map(it=>{const i=S.issueList.push({...it,doc:d})-1,c=it.k==='ok'?d.color:colOf(it.k);
-      return`<li data-iss="${i}" class="${S.view.sel===it.t?'sel':''}"><span class="dot" style="background:${c}"></span><span class="v">${esc(it.t.raw)}</span><span class="d">${esc(it.d)}${it.df?` <span style="color:${colOf('ng')}">${esc(it.df)}</span>`:''}${it.b?`<span class="badge" style="color:${colOf('ng')}">${esc(it.b)}</span>`:''}</span><span class="p">p.${it.t.page}</span></li>`;}).join('')+'</ul>';
+    const items=issuesFor(d);n+=items.length;const col=d.role==='master'?MASTER_TINT:d.color;
+    if(S.mode==='sg')html+=`<div class="brief"><div class="t"><span class="k" style="background:${col}"></span>${esc(short(d.name))}</div><div class="m">${esc(d.summary)}</div><details><summary>詳細を見る</summary><pre>${esc(d.comment)}</pre></details></div>`;
+    else if(items.length)html+=`<div class="grp"><span class="k" style="background:${col}"></span><span>${esc(short(d.name))}</span><span class="n">${items.length}</span></div>`;
+    if(items.length)html+='<ul class="iss">'+items.slice(0,600).map(it=>{const i=S.issueList.push({...it,doc:d})-1,c=it.k==='ok'?d.color:colOf(it.k);
+      return`<li data-iss="${i}" class="${S.view.sel===it.t?'sel':''}"><span class="bar" style="background:${c}"></span><span class="v">${esc(it.t.raw)}</span><span class="d">${esc(it.d)}${it.df?` <em style="color:${colOf('ng')}">${esc(it.df)}</em>`:''}${it.b?`<span class="tag" style="color:${colOf('ng')}">${esc(it.b)}</span>`:''}</span><span class="p">p.${it.t.page}</span></li>`;}).join('')+'</ul>';
   }
-  if(!n)html+='<div class="empty">指摘はありません</div>';
-  $('#pIss').innerHTML=html;$('#nIss').textContent=n;
+  if(!n)html+=`<div class="none-msg">${svg('check')}指摘はありません</div>`;
+  $('#pIss').innerHTML=html;$('#nIss').textContent=n||'';
   $('#memo').value=S.memo[S.view.id]||'';
   renderLayers();
 }
@@ -853,22 +941,25 @@ $('#pIss').addEventListener('click',e=>{const li=e.target.closest('[data-iss]');
 async function focusTok(d,t){
   S.view.id=d.id;S.view.sel=t;S.view.page=t.page;
   if(S.mode!=='sg'){S.mode='sg';$('#mOv').classList.remove('on');$('#mSg').classList.add('on');$('#ov').hidden=true;$('#cv').hidden=false;}
+  if(S.view.zoom<2)S.view.zoom=2;
   renderSide();renderToolbar();renderPane();
   await showPage();showTip(d,t);
   const p=S.vp.convertToViewportPoint(t.c[0],t.c[1]),st=$('#stage');
-  st.scrollTo({left:p[0]/S.dpr-st.clientWidth/2,top:p[1]/S.dpr-st.clientHeight/2,behavior:'smooth'});
+  st.scrollTo({left:cv.offsetLeft+p[0]/S.dpr-st.clientWidth/2,top:cv.offsetTop+p[1]/S.dpr-st.clientHeight/2,behavior:'smooth'});
 }
 function showTip(d,t){
   const e=$('#tip');if(!t){e.hidden=true;return;}
-  if(d.role==='master')e.textContent=`「${t.raw}」 p.${t.page}  一致${t.used||0}回${t.suspect?`・他${t.suspect.n}枚は${fmt(t.suspect.v)}`:''}${t.chain?'・'+chainText(t.chain):''}`;
-  else e.textContent=`${short(d.name)}  「${t.raw}」 ${ST_LABEL[t.status]}：${issueText(t)}`;
-  e.hidden=false;
+  let c,txt;
+  if(d.role==='master'){c=MASTER_TINT;txt=`<b>${esc(t.raw)}</b>　照合図面で一致 ${t.used||0}回${t.suspect?`・他${t.suspect.n}枚は ${esc(fmt(t.suspect.v))}`:''}${t.chain?'・'+esc(chainText(t.chain)):''}`;}
+  else{c=t.status==='ok'?d.color:colOf(t.status);txt=`<b>${esc(t.raw)}</b>　${ST_LABEL[t.status]}<br>${esc(issueText(t))}<br><span style="color:var(--ink3)">${esc(short(d.name))} p.${t.page}</span>`;}
+  e.innerHTML=`<span class="k" style="background:${c}"></span><span>${txt}</span>`;e.hidden=false;
 }
 
 /* 単独表示 */
 const cv=$('#cv'),ctx=cv.getContext('2d');let pageCanvas=null,renderSeq=0;
 function fitScale(base,zoom,maxPx){
-  const st=$('#stage'),fw=(st.clientWidth-4)/base.width,fh=st.clientHeight>220?(st.clientHeight-4)/base.height:fw;
+  const st=$('#stage'),cs=getComputedStyle(st),px=parseFloat(cs.paddingLeft)+parseFloat(cs.paddingRight),py=parseFloat(cs.paddingTop)+parseFloat(cs.paddingBottom);
+  const fw=Math.max(100,st.clientWidth-px)/base.width,fh=Math.max(100,st.clientHeight-py)/base.height;
   const css=Math.min(fw,fh)*zoom;let dpr=Math.min(window.devicePixelRatio||1,2);
   if(base.width*base.height*(css*dpr)**2>maxPx)dpr=Math.sqrt(maxPx/(base.width*base.height))/css;return{css,dpr};
 }
@@ -905,7 +996,9 @@ cv.addEventListener('click',e=>{
   S.view.sel=hit||null;drawMarks();showTip(d,hit);
 });
 
-/* 重ね合わせ */
+
+
+/* 重ね合わせ（レイヤー） */
 function buildLayers(){
   const old=new Map(S.ov.layers.map(l=>[l.key,l])),L=[];
   for(const d of S.targets)d.pages.forEach((pg,i)=>{if(pg.align.ok){const k=`d${d.id}p${i+1}`,o=old.get(k);L.push({key:k,doc:d,page:i+1,visible:o?o.visible:true,opacity:o?o.opacity:85,markers:o?o.markers:true});}});
@@ -917,17 +1010,17 @@ const layerByKey=k=>S.ov.layers.find(l=>l.key===k);
 function renderLayers(){
   if(!S.done){$('#pLy').innerHTML='';return;}
   const ls=layersOnPage();
-  let h=`<div class="sum" style="padding:8px 12px;flex-direction:row;align-items:center;justify-content:space-between"><div class="seg"><button data-om="tint" class="${S.ov.mode==='tint'?'on':''}">色分け</button><button data-om="orig" class="${S.ov.mode==='orig'?'on':''}">原色</button></div><span class="m">上ほど手前</span></div><ul class="lys">`;
+  let h=`<div class="lyh"><div class="seg"><button data-om="tint" class="${S.ov.mode==='tint'?'on':''}">色分け</button><button data-om="orig" class="${S.ov.mode==='orig'?'on':''}">元の色</button></div><span>上ほど手前</span></div><ul class="lys">`;
   h+=ls.map((l,i)=>{
     const name=l.master?`完成図 p.${S.ov.page}`:`${short(l.doc.name)}${l.doc.pdf.numPages>1?' p.'+l.page:''}`,col=l.master?MASTER_TINT:l.doc.color;
     return`<li class="ly${l.visible?'':' off'}">
-      <button class="ic${l.visible?' on':''}" data-lv="${l.key}" aria-label="${esc(name)}の表示切替" title="表示">${svg(l.visible?'eye':'eyeoff')}</button>
-      <span class="dot" style="background:${col}"></span><span class="nm" title="${esc(name)}">${esc(name)}</span>
-      <span class="ord"><button class="ic" data-up="${l.key}" aria-label="上へ" ${i===0?'disabled':''}>${svg('up')}</button><button class="ic" data-dn="${l.key}" aria-label="下へ" ${i===ls.length-1?'disabled':''}>${svg('down')}</button></span>
-      <span class="row2"><input type="range" id="lo-${l.key}" data-lo="${l.key}" min="0" max="100" value="${l.opacity}" aria-label="不透明度">${l.master?'':`<button class="ic${l.markers?' on':''}" data-lm="${l.key}" aria-label="マーカーの表示切替" title="マーカー">${svg('marker')}</button>`}</span>
+      <button class="ib${l.visible?' on':''}" data-lv="${l.key}" aria-label="${esc(name)}の表示切替" title="表示">${svg(l.visible?'eye':'eyeoff')}</button>
+      <span class="k" style="background:${col}"></span><span class="nm" title="${esc(name)}">${esc(name)}</span>
+      <span style="display:flex"><button class="ib" data-up="${l.key}" aria-label="上へ" ${i===0?'disabled':''}>${svg('up')}</button><button class="ib" data-dn="${l.key}" aria-label="下へ" ${i===ls.length-1?'disabled':''}>${svg('down')}</button></span>
+      <span class="x2"><input type="range" id="lo-${l.key}" data-lo="${l.key}" min="0" max="100" value="${l.opacity}" aria-label="不透明度">${l.master?'':`<button class="ib${l.markers?' on':''}" data-lm="${l.key}" aria-label="マーカーの表示切替" title="マーカー">${svg('marker')}</button>`}</span>
       ${l.master?'':`<span class="why">${esc(l.doc.pages[l.page-1].align.reason.replace(/^完成図p\.\d+・/,''))}</span>`}
     </li>`;}).join('')+'</ul>';
-  const no=[];for(const d of S.targets)d.pages.forEach((pg,i)=>{if(!pg.align.ok)no.push(`<div><span class="dot" style="background:${d.color}"></span> ${esc(short(d.name))}${d.pages.length>1?' p.'+(i+1):''}：${esc(pg.align.reason)}</div>`);});
+  const no=[];for(const d of S.targets)d.pages.forEach((pg,i)=>{if(!pg.align.ok)no.push(`<div><span class="k" style="background:${d.color}"></span><span>${esc(short(d.name))}${d.pages.length>1?' p.'+(i+1):''}<br><span style="color:var(--ink3)">${esc(pg.align.reason)}</span></span></div>`);});
   if(no.length)h+=`<div class="nol"><b>重ねない図面</b>${no.join('')}</div>`;
   $('#pLy').innerHTML=h;
 }
@@ -999,6 +1092,7 @@ ovc.addEventListener('click',e=>{
     for(const t of pg.nums){if(!S.filter.has(t.status))continue;const dd=dist(ap(pg.align.M,t.c),pp);if(dd<bd){bd=dd;best={t,M:pg.align.M,doc:l.doc};}}}
   S.ov.sel=best;composeOverlay();showTip(best&&best.doc,best&&best.t);
 });
+
 let rzT;window.addEventListener('resize',()=>{clearTimeout(rzT);rzT=setTimeout(draw,250);});
 
 /* 保存 */
@@ -1040,13 +1134,14 @@ function csv(){
     L.push([d.name,d.kind,pg.view?pg.view.name:'',t.page,t.raw,ST_LABEL[t.status],t.pos?'位置':'数値',t.ref?t.ref.raw:'',issueText(t)].map(q).join(','));
   return'\ufeff'+L.join('\r\n');
 }
-$('#dlBtn').onclick=e=>{e.stopPropagation();const p=$('#dlPop');p.hidden=!p.hidden;p.querySelectorAll('button').forEach(b=>b.disabled=!S.done);};
-document.addEventListener('click',e=>{if(!e.target.closest('.menu'))$('#dlPop').hidden=true;});
+
+$('#dlBtn').onclick=e=>{e.stopPropagation();$('#dlPop').hidden=!$('#dlPop').hidden;};
+document.addEventListener('click',e=>{if(!e.target.closest('#dlPop,#dlBtn'))$('#dlPop').hidden=true;});
 $('#dlPop').addEventListener('click',async e=>{
   const b=e.target.closest('[data-dl]');if(!b||!S.done)return;$('#dlPop').hidden=true;const k=b.dataset.dl;
   try{
-    if(k==='pdf'){const d=S.mode==='sg'&&docById(S.view.id).role!=='master'?docById(S.view.id):S.targets[0];toast('PDF作成中');await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
-    if(k==='pdfs')for(const d of S.targets){toast(`PDF作成中 ${short(d.name)}`);await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
+    if(k==='pdf'){const c=docById(S.view.id),d=S.mode==='sg'&&c&&c.role!=='master'?c:S.targets[0];toast('PDFを作成中');await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
+    if(k==='pdfs')for(const d of S.targets){toast(`PDFを作成中：${short(d.name)}`);await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
     if(k==='png'){if(S.mode!=='ov')setMode('ov');await drawOverlay();ovc.toBlob(bl=>save(`重ね合わせ_p${S.ov.page}_${stamp()}.png`,bl,'image/png'));}
     if(k==='txt')await save(`図面照合レポート_${stamp()}.txt`,'\ufeff'+report(),'text/plain;charset=utf-8');
     if(k==='csv')await save(`図面照合一覧_${stamp()}.csv`,csv(),'text/csv;charset=utf-8');
@@ -1092,10 +1187,12 @@ async function loadSample(){
   ];
   S.master=null;S.targets=[];S.view.id=null;S.ov.layers=[];
   for(const[n,role,v]of vars){const d=newDoc(n,await makeSample(v),role,true);if(role==='master')S.master=d;else S.targets.push(d);}
-  renderFiles();await run();toast('サンプルを表示中');
+  await run();toast('サンプルを表示中');
 }
+
 $('#sampleBtn').onclick=loadSample;
-renderFiles();refresh();
+$('#run').onclick=()=>{S.stale=false;run();};
+setStatus('',1);refresh();
 loadSample().catch(e=>{console.error(e);toast('サンプルを読み込めませんでした');});
 </script>
 </body>
