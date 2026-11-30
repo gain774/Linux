@@ -79,6 +79,7 @@ body:not(.is3d) #model,body:not(.is3d) #views,body:not(.is3d) #hero3{display:non
 .lvchips{display:flex;flex-wrap:wrap;gap:4px}.lvchips span{font-size:11px;background:var(--panel);border-radius:6px;padding:2px 7px;font-weight:500}
 .clipbox{display:flex;align-items:center;gap:10px;padding:2px 16px 8px;font-size:12px;color:var(--ink2)}.clipbox input{flex:1;accent-color:var(--accent)}.clipbox span{min-width:34px;text-align:right}
 .none-msg .spin{color:var(--accent)}
+.eds{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}.pb.sm{height:28px;padding:0 10px;font-size:12px}.edin{width:120px;height:28px;border:1px solid var(--line);border-radius:7px;padding:0 8px;background:var(--sunken)}.edtag{font-size:11px;color:#d12a2a;font-weight:600;width:100%}
 .grad{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--ink2)}.grad i{flex:1;height:8px;border-radius:4px;background:linear-gradient(90deg,#2f6fd1,#2f9e5b 50%,#e3612f)}
 .v3{position:absolute;inset:0}.v3 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
 .is3d #prev,.is3d #next,.is3d #pgl,.is3d #zo,.is3d #zi,.is3d #zl,.is3d .dock .div{display:none}
@@ -283,6 +284,10 @@ dialog::backdrop{background:rgba(8,10,14,.45);backdrop-filter:blur(2px)}
   <button data-dl="pdf" data-i="file">この図面のPDF</button>
   <button data-dl="pdfs" data-i="files">全図面のPDF</button>
   <button data-dl="png" data-i="image">重ね合わせ画像</button>
+  <hr>
+  <button data-dl="epdf" data-i="file">修正版PDF（この図面）</button>
+  <button data-dl="epdfs" data-i="files">修正版PDF（すべて）</button>
+  <button data-dl="elog" data-i="table">修正履歴（CSV）</button>
   <hr>
   <button data-dl="txt" data-i="text">レポート</button>
   <button data-dl="csv" data-i="table">一覧（CSV）</button>
@@ -877,11 +882,11 @@ function getCfg(){
 async function run(){
   if(!S.master){toast('基準の完成図PDFを追加してください');return;}
   if(!S.targets.length){toast('比較する図面PDFを追加してください');return;}
-  const cfg=getCfg();$('#run').disabled=true;
+  const cfg=getCfg(),keep=collectEdits();$('#run').disabled=true;
   try{
     const docs=[S.master,...S.targets];
     for(let i=0;i<docs.length;i++){docs[i].ocrError=null;await extract(docs[i],cfg,m=>setStatus(m,(i+0.5)/docs.length*0.9));}
-    setStatus('位置合わせ',0.93);
+    reapplyEdits(keep);setStatus('位置合わせ',0.93);
     S.master.pages.flatMap(p=>p.nums).forEach(t=>t.used=0);
     for(const d of S.targets){for(const pg of d.pages)pg.align=alignPage(pg,S.master);compareDoc(S.master,d,cfg);}
     consensus();buildComments();S.done=true;S.d3.dirty=true;
@@ -939,7 +944,7 @@ function renderSide(){
       <span class="sw" style="--c:${d.color}"><input type="color" value="${d.color}" data-col="${i}" aria-label="一致の色"></span>
       <span class="nm">${esc(short(d.name))}</span>
       <span class="end">${end}<button class="del" data-del="${i}" aria-label="削除">${svg('x')}</button></span>
-      <span class="sub"><select data-kind="${i}" aria-label="種別">${KINDS.map(k=>`<option${k===d.kind?' selected':''}>${k}</option>`).join('')}</select>${view?'· '+esc(view):''} ${done?viewIcon(d):''}</span>
+      <span class="sub">${done&&editsOf(d).length?`<span class="tag" style="color:var(--accent);margin:0">修正${editsOf(d).length}</span>`:''}<select data-kind="${i}" aria-label="種別">${KINDS.map(k=>`<option${k===d.kind?' selected':''}>${k}</option>`).join('')}</select>${view?'· '+esc(view):''} ${done?viewIcon(d):''}</span>
       ${done?`<span class="meter"><i style="width:${w('ok')}%;background:${d.color}"></i><i style="width:${w('ng')}%;background:${colOf('ng')}"></i><i style="width:${w('warn')}%;background:${colOf('warn')}"></i><i style="width:${w('none')}%;background:${colOf('none')}"></i></span>`:''}
     </li>`;}).join('');
   $('#svBox').innerHTML=S.survey?`<ul class="rows"><li class="row"><span class="sw" style="--c:#14966b"></span><span class="nm" title="${esc(S.survey.name)}">${esc(S.survey.name)}</span><span class="end"><button class="del" data-sv="1" aria-label="削除">${svg('x')}</button></span><span class="sub">${S.survey.total.toLocaleString()}点・3Dで確認</span></li></ul>`:'';
@@ -960,7 +965,7 @@ document.addEventListener('input',e=>{
   if(['cNg','cWarn','cNone'].includes(t.id)&&S.done)refresh();
   if(t.id==='memo'&&S.view.id!=null)S.memo[S.view.id]=t.value;
 });
-$('#clearBtn').onclick=()=>{if(!S.master&&!S.targets.length)return;S.master=null;S.targets=[];S.done=false;S.stale=false;S.memo={};S.survey=null;S.ov.layers=[];S.ov.cache.clear();S.ov.vpM=null;pageCanvas=null;S.d3.dirty=true;S.d3.model=null;S.d3.pins=[];
+$('#clearBtn').onclick=()=>{if(!S.master&&!S.targets.length)return;S.master=null;S.targets=[];S.done=false;S.stale=false;S.memo={};S.survey=null;S.editLog=[];S.ov.layers=[];S.ov.cache.clear();S.ov.vpM=null;pageCanvas=null;S.d3.dirty=true;S.d3.model=null;S.d3.pins=[];
   cv.width=cv.height=0;ovc.width=ovc.height=0;$('#tip').hidden=true;refresh();toast('すべて削除しました');};
 $('#setBtn').onclick=()=>{const d=$('#dlg');d.showModal?d.showModal():d.setAttribute('open','');};
 $('#dlgX').onclick=()=>{const d=$('#dlg');d.close?d.close():d.removeAttribute('open');};
@@ -1008,6 +1013,7 @@ function shortIssue(t){
 }
 function issuesFor(d){
   const items=[],all=d.pages.flatMap(p=>p.nums);
+  editsOf(d).forEach(t=>items.push({t,k:t.edit.type==='del'?'none':'ok',d:t.edit.type==='del'?`削除済み（元：${t.edit.from.raw}）`:`修正 ${t.edit.from.raw} → ${t.raw}`,df:'',b:t.edit.type==='del'?'削除':'修正'}));
   d.pages.forEach(pg=>pg.chainIssues.forEach(c=>items.push({t:c.total,k:'ng',d:`Σ ${fmt(c.sum)} ≠ ${c.total.raw}`,df:'',b:'合計'})));
   if(d.role==='master'){
     all.filter(t=>t.suspect).forEach(t=>items.push({t,k:'ng',d:`他${t.suspect.n}枚は ${fmt(t.suspect.v)}`,df:'',b:'誤記?'}));
@@ -1053,6 +1059,9 @@ function showTip(d,t){
   if(d.role==='survey'){c=t.col;txt=`<b>測定 ${esc(fmt(t.z))}mm</b>　設計 FL${t.design>0?'+':t.design<0?'−':'±'}${esc(fmt(Math.abs(t.design)))} との差 <b>${esc(t.raw)}mm</b><br><span style="color:var(--ink3)">${esc(S.survey.origin||'')}から X ${esc(fmt(t.sx))}・Y ${esc(fmt(t.sy))} mm</span>`;}
   else if(d.role==='master'){c=MASTER_TINT;txt=`<b>${esc(t.raw)}</b>　照合図面で一致 ${t.used||0}回${t.suspect?`・他${t.suspect.n}枚は ${esc(fmt(t.suspect.v))}`:''}${t.chain?'・'+esc(chainText(t.chain)):''}`;}
   else{c=t.status==='ok'?d.color:colOf(t.status);txt=`<b>${esc(t.raw)}</b>　${ST_LABEL[t.status]}<br>${esc(issueText(t))}<br><span style="color:var(--ink3)">${esc(short(d.name))} p.${t.page}</span>`;}
+  S.tipCtx={d,t};
+  if(d.role!=='survey'&&S.mode!=='3d'){const ed=t.edit?`<span class="edtag">${t.edit.type==='del'?'削除済み':'修正済み（元：'+esc(t.edit.from.raw)+'）'}</span>`:'';
+    txt+=`<span class="eds">${ed}${t.edit&&t.edit.type==='del'?'':'<button class="pb sm" data-ed="fix">修正</button><button class="pb sm" data-ed="del">削除</button>'}${t.edit?'<button class="pb sm" data-ed="undo">元に戻す</button>':''}</span>`;}
   const L=S.issueList||[],i=L.findIndex(it=>it.t===t);
   const nav=i>=0&&L.length>1?`<button class="ib" data-tn="-1" aria-label="前の指摘" title="前の指摘（←）">${svg('left')}</button><span class="v">${i+1}/${L.length}</span><button class="ib" data-tn="1" aria-label="次の指摘" title="次の指摘（→）">${svg('right')}</button>`:'';
   e.innerHTML=`<span class="k" style="background:${c}"></span><span class="txt">${txt}</span><span class="nav">${nav}<button class="ib" data-tn="0" aria-label="閉じる">${svg('x')}</button></span>`;e.hidden=false;
@@ -1088,14 +1097,17 @@ function drawMarks(){
   for(const t of pg.nums){if(d.role!=='master'&&!S.filter.has(t.status))continue;const col=tokColor(d,t);if(!col)continue;ctx.fillStyle=col;fillQuad(ctx,t.quad,toPx);}
   ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';ctx.strokeStyle=colOf('ng');ctx.lineWidth=1.5*S.dpr;
   for(const c of pg.chainIssues){ctx.beginPath();[c.total,...c.parts].forEach(t=>{const p=toPx(t.c);ctx.moveTo(p[0]+3,p[1]);ctx.arc(p[0],p[1],3,0,Math.PI*2);});ctx.stroke();}
-  const s=S.view.sel;if(s&&pg.nums.includes(s))ring(ctx,toPx(s.c),Math.max(14*S.dpr,dist(toPx(s.quad[0]),toPx(s.quad[2]))*0.7),S.dpr);
+  ctx.globalAlpha=1;
+  for(const t of pg.deleted||[]){ctx.fillStyle='rgba(120,128,140,.45)';fillQuad(ctx,t.quad,toPx);const a=toPx(t.quad[0]),b2=toPx(t.quad[2]);ctx.strokeStyle='#d12a2a';ctx.lineWidth=2*S.dpr;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b2[0],b2[1]);ctx.stroke();}
+  ctx.font=`700 ${11*S.dpr}px Inter,sans-serif`;ctx.fillStyle='#d12a2a';for(const t of pg.nums)if(t.edit){const p=toPx(t.quad[3]);ctx.fillText(`修正 ${t.edit.from.raw}→${t.raw}`,p[0],p[1]-3*S.dpr);}
+  const s=S.view.sel;if(s&&(pg.nums.includes(s)||(pg.deleted||[]).includes(s)))ring(ctx,toPx(s.c),Math.max(14*S.dpr,dist(toPx(s.quad[0]),toPx(s.quad[2]))*0.7),S.dpr);
 }
 function inQuad(p,q){let s=0;for(let i=0;i<4;i++){const a=q[i],b=q[(i+1)%4],c=(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);if(c!==0){if(s&&Math.sign(c)!==s)return false;s=Math.sign(c);}}return true;}
 cv.addEventListener('click',e=>{
   const d=docById(S.view.id);if(!d||!S.vp)return;const pg=d.pages[S.view.page-1];if(!pg)return;
   const r=cv.getBoundingClientRect(),pp=S.vp.convertToPdfPoint((e.clientX-r.left)*S.dpr,(e.clientY-r.top)*S.dpr);
-  let hit=pg.nums.find(t=>inQuad(pp,t.quad));
-  if(!hit){let bd=12*S.dpr/S.vp.scale;for(const t of pg.nums){const dd=dist(t.c,pp);if(dd<bd){bd=dd;hit=t;}}}
+  const cand=[...pg.nums,...(pg.deleted||[])];let hit=cand.find(t=>inQuad(pp,t.quad));
+  if(!hit){let bd=12*S.dpr/S.vp.scale;for(const t of cand){const dd=dist(t.c,pp);if(dd<bd){bd=dd;hit=t;}}}
   S.view.sel=hit||null;drawMarks();showTip(d,hit);
 });
 
@@ -1229,6 +1241,7 @@ function report(){
     for(const k of['ng','warn','none'])d.pages.flatMap(p=>p.nums).filter(t=>t.status===k).forEach(t=>L.push(` [${ST_LABEL[k]}] p.${t.page}「${t.raw}」 ${issueText(t)}`));
     if(S.memo[d.id])L.push('メモ: '+S.memo[d.id]);
   }
+  if(S.editLog.length){L.push('','■ 寸法の修正履歴（元のPDFは変更していません）');S.editLog.forEach(e=>L.push(` ${e.time} ${e.doc} p.${e.page} ${e.type==='del'?'削除':e.type==='fix'?'修正':'元に戻す'} ${e.from} → ${e.to}`));}
   return L.join('\n');
 }
 function csv(){
@@ -1246,6 +1259,10 @@ $('#dlPop').addEventListener('click',async e=>{
   try{
     if(k==='pdf'){const c=docById(S.view.id),d=S.mode==='sg'&&c&&c.role!=='master'?c:S.targets[0];toast('PDFを作成中');await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
     if(k==='pdfs')for(const d of S.targets){toast(`PDFを作成中：${short(d.name)}`);await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
+    if(k==='epdf'||k==='epdfs'){const cur=docById(S.view.id),list=k==='epdf'?(S.mode==='sg'&&cur?[cur]:[]):[S.master,...S.targets],ds=list.filter(d=>editsOf(d).length);
+      if(!ds.length){toast(k==='epdf'?'「図面ごと」で修正した図面を開いてください':'修正した寸法がありません');return;}
+      for(const d of ds){toast(`修正版を作成中：${short(d.name)}`);await save(short(d.name)+'_修正版.pdf',await editedPdf(d),'application/pdf');}return;}
+    if(k==='elog'){if(!S.editLog.length){toast('修正履歴がありません');return;}await save(`寸法修正履歴_${stamp()}.csv`,editCsv(),'text/csv;charset=utf-8');return;}
     if(k==='png'&&S.mode==='3d'){render3D();T3.renderer.domElement.toBlob(bl=>save(`3D_${stamp()}.png`,bl,'image/png'));return;}
     if(k==='png'){if(S.mode!=='ov')setMode('ov');await drawOverlay();ovc.toBlob(bl=>save(`重ね合わせ_p${S.ov.page}_${stamp()}.png`,bl,'image/png'));}
     if(k==='txt')await save(`図面照合レポート_${stamp()}.txt`,'\ufeff'+report(),'text/plain;charset=utf-8');
@@ -1317,7 +1334,7 @@ async function loadSample(){
   ];
   S.master=null;S.targets=[];S.view.id=null;S.ov.layers=[];S.d3.hide={};
   for(const[n,role,v]of vars){const d=newDoc(n,await makeSample(v),role,true);if(role==='master')S.master=d;else S.targets.push(d);}
-  S.survey=sampleSurvey();await run();toast('サンプルを表示中');
+  S.survey=sampleSurvey();S.editLog=[];await run();toast('サンプルを表示中');
 }
 
 /* 3D：完成図から3Dモデルを作り、照合図面の数値をモデル上で確かめる */
@@ -1999,6 +2016,73 @@ function renderPane3D(){
   $('#pIss').innerHTML=html;$('#nIss').textContent=items.length||'';$('#bIss').textContent=items.length||'';$('#memo').value=S.memo[S.view.id]||'';
 }
 
+/* 寸法の削除・修正（元のPDFは変更せず、修正版は新しいファイルとして保存） */
+S.editLog=[];
+function editsOf(d){return d.pages.flatMap(pg=>[...pg.nums,...(pg.deleted||[])]).filter(t=>t.edit);}
+function parseEdit(t,s){
+  s=String(s).trim().replace(/[，]/g,',').normalize('NFKC');if(!s)return null;
+  const neg=/^[^\d]*[-−]/.test(s),pm=/±/.test(s),v=parseFloat(s.replace(/[^\d.]/g,''));if(!isFinite(v))return null;
+  const val=neg?-v:v,abs=fmt(Math.abs(val));
+  const raw=t.lvl?`${t.lvl}${val>0?'+':val<0?'-':'±'}${abs}`:`${neg?'-':/^\+/.test(s)?'+':pm?'±':''}${abs}`;
+  return{value:val,raw};
+}
+function recheck(){
+  const cfg=getCfg();
+  for(const d of[S.master,...S.targets])for(const pg of d.pages){pg.nums.forEach(t=>{delete t.chain;delete t.chainPart;});chainCheck(pg);}
+  S.master.pages.flatMap(p=>p.nums).forEach(t=>t.used=0);
+  for(const d of S.targets)compareDoc(S.master,d,cfg);
+  consensus();buildComments();S.d3.dirty=true;refresh();
+}
+function applyEdit(d,t,type,input){
+  const pg=d.pages[t.page-1],from=t.edit?t.edit.from:{value:t.value,raw:t.raw};
+  if(type==='del'){
+    if(!pg.nums.includes(t))return;pg.nums=pg.nums.filter(x=>x!==t);(pg.deleted||(pg.deleted=[])).push(t);
+    t.edit={type:'del',from,to:t.edit&&t.edit.to};
+  }else{
+    const to=parseEdit(t,input);if(!to){toast('数値を入力してください');return false;}
+    t.edit={type:'fix',from,to};t.value=to.value;t.raw=to.raw;
+  }
+  S.editLog.push({doc:d.name,page:t.page,type,from:from.raw,to:type==='del'?'（削除）':t.raw,time:new Date().toLocaleString('ja-JP')});
+  recheck();S.view.sel=t;toast(type==='del'?`「${from.raw}」を削除しました（元のPDFは変わりません）`:`「${from.raw}」を「${t.raw}」に修正しました`);
+  if(S.mode==='sg'){drawMarks();showTip(d,t);}
+  return true;
+}
+function undoEdit(d,t){
+  if(!t.edit)return;const pg=d.pages[t.page-1],from=t.edit.from;
+  if(t.edit.type==='del'){pg.deleted=(pg.deleted||[]).filter(x=>x!==t);pg.nums.push(t);}
+  t.value=from.value;t.raw=from.raw;delete t.edit;
+  S.editLog.push({doc:d.name,page:t.page,type:'undo',from:'',to:from.raw,time:new Date().toLocaleString('ja-JP')});
+  recheck();toast(`「${from.raw}」を元に戻しました`);if(S.mode==='sg'){drawMarks();showTip(d,t);}
+}
+/* 修正版PDF：元のPDFの複製に、削除は白で消して赤の取り消し線、修正は白で消して新しい数値を赤で書く */
+async function editedPdf(d){
+  const pdf=await PDFLib.PDFDocument.load(d.bytes,{ignoreEncryption:true}),pages=pdf.getPages(),font=await pdf.embedFont(PDFLib.StandardFonts.HelveticaBold);
+  const red=PDFLib.rgb(0.85,0.1,0.1),white=PDFLib.rgb(1,1,1);
+  for(const t of editsOf(d)){
+    const page=pages[t.page-1],[p0,p1,,p3]=t.quad,vx=p1[0]-p0[0],vy=p1[1]-p0[1],ux=p3[0]-p0[0],uy=p3[1]-p0[1],w=dist(p0,p1),hh=Math.hypot(ux,uy),sg=Math.sign(vx*uy-vy*ux||1),ang=Math.atan2(vy,vx);
+    page.drawRectangle({x:p0[0],y:p0[1],width:w,height:hh*sg,rotate:PDFLib.degrees(ang*180/Math.PI),color:white});
+    const mid=[(p0[0]+p3[0])/2,(p0[1]+p3[1])/2];
+    if(t.edit.type==='del'){page.drawLine({start:{x:mid[0],y:mid[1]},end:{x:mid[0]+vx,y:mid[1]+vy},thickness:Math.max(0.6,hh*0.08),color:red});
+      page.drawLine({start:{x:p0[0],y:p0[1]},end:{x:p0[0]+vx+ux,y:p0[1]+vy+uy},thickness:Math.max(0.5,hh*0.06),color:red});}
+    else{const txt=t.raw.replace(/−/g,'-'),size=Math.max(4,(t.h||hh/1.1)*0.95),base=[p0[0]+ux*0.2/1.1,p0[1]+uy*0.2/1.1];
+      page.drawText(txt,{x:base[0],y:base[1],size,font,color:red,rotate:PDFLib.degrees(ang*180/Math.PI)});
+      const tw=font.widthOfTextAtSize(txt,size),c=Math.cos(ang),s=Math.sin(ang),tx=base[0]+c*(tw+size*0.4),ty=base[1]+s*(tw+size*0.4);
+      page.drawText('*',{x:tx,y:ty,size:size*0.8,font,color:red,rotate:PDFLib.degrees(ang*180/Math.PI)});}
+  }
+  return pdf.save();
+}
+function editCsv(){
+  const q=s=>{s=String(s??'');if(/^[=+\-@\t\r]/.test(s))s="'"+s;return`"${s.replace(/"/g,'""')}"`;};
+  return'\ufeff'+[['図面','ページ','操作','修正前','修正後','日時'].map(q).join(','),...S.editLog.map(e=>[e.doc,e.page,{del:'削除',fix:'修正',undo:'元に戻す'}[e.type],e.from,e.to,e.time].map(q).join(','))].join('\r\n');
+}
+function collectEdits(){const m=[];for(const d of[S.master,...S.targets].filter(Boolean))for(const t of editsOf(d))m.push({id:d.id,page:t.page,c:t.c,edit:t.edit});return m;}
+function reapplyEdits(keep){
+  if(!keep.length)return;
+  for(const k of keep){const d=docById(k.id),pg=d&&d.pages[k.page-1];if(!pg)continue;const t=pg.nums.find(x=>dist(x.c,k.c)<1&&x.raw===k.edit.from.raw);if(!t)continue;
+    t.edit=k.edit;if(k.edit.type==='del'){pg.nums=pg.nums.filter(x=>x!==t);(pg.deleted||(pg.deleted=[])).push(t);}else{t.value=k.edit.to.value;t.raw=k.edit.to.raw;}}
+  for(const d of[S.master,...S.targets])for(const pg of d.pages){pg.nums.forEach(t=>{delete t.chain;delete t.chainPart;});chainCheck(pg);}
+}
+
 /* パネル（PC：表示切替／タブレット：引き出し／スマホ：下から出るシート） */
 const mqT=matchMedia('(max-width:1199px)'),mqM=matchMedia('(max-width:767px)'),B=document.body.classList;
 function syncPanels(){
@@ -2029,6 +2113,12 @@ function stepIssue(dir){
   (S.mode==='3d'?focusPin:focusTok)(L[i].doc,L[i].t);
 }
 $('#tip').addEventListener('click',e=>{
+  const ed=e.target.closest('[data-ed]');
+  if(ed&&S.tipCtx){e.stopPropagation();const{d,t}=S.tipCtx,a=ed.dataset.ed;
+    if(a==='del')applyEdit(d,t,'del');else if(a==='undo')undoEdit(d,t);else if(a==='cancel')showTip(d,t);else if(a==='ok')applyEdit(d,t,'fix',$('#edv').value);
+    else if(a==='fix'){ed.parentElement.innerHTML=`<input id="edv" class="edin" value="${esc(t.raw)}" aria-label="修正後の数値"><button class="pb sm pri" data-ed="ok">確定</button><button class="pb sm" data-ed="cancel">やめる</button>`;
+      const i=$('#edv');i.focus();i.select();i.onkeydown=ev=>{if(ev.key==='Enter')applyEdit(d,t,'fix',i.value);else if(ev.key==='Escape')showTip(d,t);};}
+    return;}
   const b=e.target.closest('[data-tn]');if(!b)return;const n=+b.dataset.tn;
   if(n)stepIssue(n);else{$('#tip').hidden=true;S.view.sel=null;S.ov.sel=null;S.mode==='ov'?composeOverlay():drawMarks();}
 });
@@ -2043,6 +2133,7 @@ document.addEventListener('keydown',e=>{
   else if(k==='0'){Z().zoom=1;draw();}
   else if(k==='1'){setMode(S.last2d||'ov');}
   else if(k==='2'){setMode('3d');}
+  else if((k==='Delete'||k==='Backspace')&&S.mode==='sg'&&S.view.sel&&S.tipCtx&&!S.view.sel.edit){applyEdit(S.tipCtx.d,S.view.sel,'del');e.preventDefault();}
   else if(k==='Escape'){$('#tip').hidden=true;$('#dlPop').hidden=true;closeSheets();}
 });
 
