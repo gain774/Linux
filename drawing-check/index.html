@@ -65,6 +65,8 @@ body.noL .app{--lw:0px}
 body.noR .app{--rw:0px}body.noR .right{display:none}
 .ib.on{color:var(--accent)}
 .scrim,.bnav{display:none}
+.v3{position:absolute;inset:0}.v3 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.is3d #prev,.is3d #next,.is3d #pgl,.is3d #zo,.is3d #zi,.is3d #zl,.is3d .dock .div{display:none}
 .stage{touch-action:pan-x pan-y}
 .stage.grab,.stage.grab canvas{cursor:grabbing}
 .dfoot{display:flex;justify-content:flex-end;gap:8px;padding:0 20px 20px}
@@ -250,6 +252,7 @@ dialog::backdrop{background:rgba(8,10,14,.45);backdrop-filter:blur(2px)}
   <div class="seg" role="tablist" aria-label="表示">
     <button id="mOv" class="on" role="tab" data-i="layers" title="重ね合わせ"><span class="tx">重ね合わせ</span></button>
     <button id="mSg" role="tab" data-i="file" title="図面ごと"><span class="tx">図面ごと</span></button>
+    <button id="m3" role="tab" data-i="cube" title="3D（平面＋立面）"><span class="tx">3D</span></button>
   </div>
   <div class="acts">
     <button class="ib pt on" id="tgL" title="図面一覧の表示切替" aria-label="図面一覧の表示切替" data-i="pl"></button>
@@ -285,6 +288,7 @@ dialog::backdrop{background:rgba(8,10,14,.45);backdrop-filter:blur(2px)}
 
   <section class="center" id="center">
     <div class="stage" id="stage"><canvas id="ov"></canvas><canvas id="cv" hidden></canvas></div>
+    <div class="v3" id="v3" hidden></div>
     <div class="float legend" id="flt" hidden></div>
     <div class="float dock" id="dock" hidden>
       <button class="ib" id="prev" aria-label="前のページ" data-i="left"></button><span class="v" id="pgl">1/1</span><button class="ib" id="next" aria-label="次のページ" data-i="right"></button>
@@ -390,6 +394,7 @@ const I={
   upload:'<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
   check:'<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
   list:'<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+  cube:'<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
   pl:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',pr:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
 };
 const svg=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
@@ -520,12 +525,14 @@ async function ocrPage(page,cfg,prog){
   const c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);
   const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
   await page.render({canvasContext:cx,viewport:vp}).promise;
-  const w=await getOcr(cfg.ocrLang),runs=[],passes=[0];if(cfg.ocrRot)passes.push(90);
+  const w=await getOcr(cfg.ocrLang),runs=[],passes=[0];if(cfg.ocrRot)passes.push(90,270);
   for(const rot of passes){
-    prog(rot?'OCR 縦':'OCR');
+    prog(rot?`OCR ${rot}°`:'OCR');
     let img=c,map=(x,y)=>[x,y];
     if(rot===90){img=document.createElement('canvas');img.width=c.height;img.height=c.width;
       const r=img.getContext('2d');r.translate(c.height,0);r.rotate(Math.PI/2);r.drawImage(c,0,0);const H=c.height;map=(x,y)=>[y,H-x];}
+    if(rot===270){img=document.createElement('canvas');img.width=c.height;img.height=c.width;
+      const r=img.getContext('2d');r.translate(0,c.width);r.rotate(-Math.PI/2);r.drawImage(c,0,0);const Wd=c.width;map=(x,y)=>[Wd-y,x];}
     const{data}=await w.recognize(img);
     for(const wd of(data.words||[]).filter(wd=>(wd.text||'').trim()&&wd.confidence>=40)){
       let t=wd.text.trim(),conf=wd.confidence/100;
@@ -534,7 +541,7 @@ async function ocrPage(page,cfg,prog){
           if(d1&&d1===d2)conf=Math.min(0.99,Math.max(conf,r2.conf,(conf+r2.conf)/2+0.2));
           else if(d2){if(/^[\d,.+\-±]+$/.test(t)&&r2.conf>conf)t=r2.text;conf=Math.min(conf,r2.conf,0.5);}}catch(e){}
       }
-      if(rot===90&&!(/\d/.test(t)&&conf>=cfg.ocrConf))continue;
+      if(rot&&!(/\d/.test(t)&&conf>=cfg.ocrConf))continue;
       const{x0,y0,x1,y1}=wd.bbox,P=(x,y)=>{const[a,b]=map(x,y);return vp.convertToPdfPoint(a,b);};
       const p0=P(x0,y1),p1=P(x1,y1),p3=P(x0,y0),len=dist(p0,p1),ang=Math.atan2(p1[1]-p0[1],p1[0]-p0[0]),h=dist(p0,p3)*0.9;
       const s=[...t],n=s.length,cos=Math.cos(ang),sin=Math.sin(ang);
@@ -542,7 +549,8 @@ async function ocrPage(page,cfg,prog){
     }
   }
   const out=[];
-  for(const r of runs.sort((a,b)=>b.conf-a.conf)){const c0=r.chars[0];if(out.some(o=>Math.hypot(o.chars[0].x-c0.x,o.chars[0].y-c0.y)<o.h*0.8&&o.ang!==r.ang))continue;out.push(r);}
+  const mid=r=>{const a=r.chars[0],b=r.chars[r.chars.length-1];return[(a.x+b.x+b.adv*r.cos)/2,(a.y+b.y+b.adv*r.sin)/2];};
+  for(const r of runs.sort((a,b)=>b.conf-a.conf)){const m=mid(r);if(out.some(o=>o.ang!==r.ang&&dist(mid(o),m)<Math.max(o.h,r.h)*1.2))continue;out.push(r);}
   return out;
 }
 
@@ -612,8 +620,12 @@ function detectFloor(str){
   if(!m)return null;if(m[1]||m[2])return'B'+(m[1]||m[2])+'F';if(m[3]||m[4])return(m[3]||m[4])+'F';return'RF';
 }
 function classifyPage(doc,pg){
-  const big=pg.texts.slice().sort((a,b)=>b.h-a.h).slice(0,12).map(x=>x.s).join(' ');
-  pg.view=detectView(doc.name)||detectView(big);pg.floor=detectFloor(short(doc.name))||detectFloor(big);
+  // 1ページのPDFはファイル名を優先、複数ページはページ内の図面名を優先
+  const big=pg.texts.slice().sort((a,b)=>b.h-a.h).slice(0,12).map(x=>x.s).join(' '),nm=short(doc.name),one=doc.pdf&&doc.pdf.numPages===1;
+  const pick=f=>one?(f(nm)||f(big)):(f(big)||f(nm));
+  pg.view=pick(detectView);pg.floor=pick(detectFloor);
+  const dir=x=>/南|SOUTH/i.test(x)?'南':/北|NORTH/i.test(x)?'北':/東|EAST/i.test(x)?'東':/西|WEST/i.test(x)?'西':null;
+  pg.dir=pg.view&&pg.view.group==='elev'?pick(dir):null;
 }
 
 /* 寸法の合計チェック */
@@ -686,6 +698,7 @@ function alignPage(tpg,master){
     const tv=tpg.view,mv=mpg.view;
     if(tv&&mv&&tv.group!==mv.group){reasons.push(`${tv.name}と${mv.name}は種類が違う`);return;}
     if(tpg.floor&&mpg.floor&&tpg.floor!==mpg.floor){reasons.push(`階が違う（${tpg.floor}／${mpg.floor}）`);return;}
+    if(tpg.dir&&mpg.dir&&tpg.dir!==mpg.dir){reasons.push(`立面の向きが違う（${tpg.dir}面／${mpg.dir}面）`);return;}
     const tol=0.012*Math.hypot(mpg.w,mpg.h),pairs=buildPairs(tpg,mpg);
     const fits=[fitSim(pairs,false,tol),fitSim(pairs,true,tol)].filter(Boolean).sort((a,b)=>b.inl-a.inl);
     if(!fits.length){reasons.push('共通の通り芯・寸法なし');return;}
@@ -743,7 +756,8 @@ function compareDoc(master,doc,cfg){
         t.pos=1;const c=ap(al.M,t.c);t.mc=c;
         const r=Math.max(3*Math.max(t.h*al.s,1),0.008*Math.hypot(mpg.w,mpg.h))*cfg.posR,rot=Math.atan2(al.M[1],al.M[0]);
         const near=mpg.nums.filter(m=>m.value!=null&&dist(m.c,c)<r&&angDiff(m.ang,t.ang+(al.mirror?0:rot))<0.26).sort((a,b)=>dist(a.c,c)-dist(b.c,c));
-        const hit=near.find(m=>same(m.value,t.value));
+        // 同じ値は文字の向きを問わず採用（回転した図面で文字だけ水平のままの場合に対応）
+        const hit=near.find(m=>same(m.value,t.value))||mpg.nums.find(m=>m.value!=null&&same(m.value,t.value)&&dist(m.c,c)<r);
         if(hit){t.status='ok';t.ref=hit;}
         else if(near.length&&near[0].value*t.value>0&&Math.max(near[0].value/t.value,t.value/near[0].value)<=2.5){t.status='ng';t.ref=near[0];}
         else{const far=mpg.nums.find(m=>m.value!=null&&same(m.value,t.value)&&dist(m.c,c)<4*r);
@@ -836,7 +850,7 @@ async function run(){
     setStatus('位置合わせ',0.93);
     S.master.pages.flatMap(p=>p.nums).forEach(t=>t.used=0);
     for(const d of S.targets){for(const pg of d.pages)pg.align=alignPage(pg,S.master);compareDoc(S.master,d,cfg);}
-    consensus();buildComments();S.done=true;
+    consensus();buildComments();S.done=true;S.d3.dirty=true;
     if(!docById(S.view.id))S.view.id=S.targets[0].id;
     S.view.page=1;S.view.sel=null;S.ov.sel=null;
     buildLayers();setStatus(`${S.targets.length}図面を照合`,1);
@@ -906,14 +920,16 @@ document.addEventListener('input',e=>{
   if(['cNg','cWarn','cNone'].includes(t.id)&&S.done)refresh();
   if(t.id==='memo'&&S.view.id!=null)S.memo[S.view.id]=t.value;
 });
-$('#clearBtn').onclick=()=>{if(!S.master&&!S.targets.length)return;S.master=null;S.targets=[];S.done=false;S.stale=false;S.memo={};S.ov.layers=[];S.ov.cache.clear();S.ov.vpM=null;pageCanvas=null;
+$('#clearBtn').onclick=()=>{if(!S.master&&!S.targets.length)return;S.master=null;S.targets=[];S.done=false;S.stale=false;S.memo={};S.ov.layers=[];S.ov.cache.clear();S.ov.vpM=null;pageCanvas=null;S.d3.items=[];S.d3.dirty=true;
   cv.width=cv.height=0;ovc.width=ovc.height=0;$('#tip').hidden=true;refresh();toast('すべて削除しました');};
 $('#setBtn').onclick=()=>{const d=$('#dlg');d.showModal?d.showModal():d.setAttribute('open','');};
 $('#dlgX').onclick=()=>{const d=$('#dlg');d.close?d.close():d.removeAttribute('open');};
 $('#dlg').addEventListener('close',()=>{if(S.done)S.stale=true,$('#run').classList.add('stale');});
 
-function setMode(m){S.mode=m;$('#mOv').classList.toggle('on',m==='ov');$('#mSg').classList.toggle('on',m==='sg');$('#ov').hidden=m!=='ov';$('#cv').hidden=m!=='sg';$('#tip').hidden=true;
+function setMode(m){S.mode=m;$('#mOv').classList.toggle('on',m==='ov');$('#mSg').classList.toggle('on',m==='sg');$('#m3').classList.toggle('on',m==='3d');
+  $('#ov').hidden=m!=='ov';$('#cv').hidden=m!=='sg';$('#stage').hidden=m==='3d';$('#v3').hidden=m!=='3d';$('#center').classList.toggle('is3d',m==='3d');$('#tip').hidden=true;
   if(m==='sg'&&!docById(S.view.id))S.view.id=S.targets[0]&&S.targets[0].id;refresh();}
+$('#m3').onclick=()=>setMode('3d');
 $('#mOv').onclick=()=>setMode('ov');$('#mSg').onclick=()=>setMode('sg');
 function renderToolbar(){
   const d=docById(S.view.id);
@@ -921,20 +937,20 @@ function renderToolbar(){
   else{const n=d&&d.pdf?d.pdf.numPages:0;$('#pgl').textContent=n?`${S.view.page}/${n}`:'-';$('#zl').textContent=Math.round(S.view.zoom*100)+'%';}
   if(!S.done)return;
   const cnt={ok:0,ng:0,warn:0,none:0};
-  const src=S.mode==='ov'?layersOnPage().filter(l=>!l.master&&l.visible).map(l=>l.doc.pages[l.page-1]):d&&d.role!=='master'?[d.pages[S.view.page-1]].filter(Boolean):[];
+  const src=S.mode==='3d'?S.d3.items.filter(it=>it.doc.role!=='master'&&(S.d3.vis[it.key]||{}).visible!==false).map(it=>it.pg):S.mode==='ov'?layersOnPage().filter(l=>!l.master&&l.visible).map(l=>l.doc.pages[l.page-1]):d&&d.role!=='master'?[d.pages[S.view.page-1]].filter(Boolean):[];
   src.forEach(pg=>pg.nums.forEach(t=>cnt[t.status]++));
   const okc=S.mode==='sg'&&d&&d.role!=='master'?d.color:`conic-gradient(${S.targets.slice(0,4).map(t=>t.color).join(',')})`;
   $('#flt').innerHTML=[['ok','一致',okc],['ng','不一致',colOf('ng')],['warn','要確認',colOf('warn')],['none','完成図になし',colOf('none')]]
     .map(([k,l,c])=>`<button data-f="${k}" class="${S.filter.has(k)?'':'off'}" aria-pressed="${S.filter.has(k)}" title="表示切替"><span class="k" style="background:${c}"></span>${l}<b>${cnt[k]}</b></button>`).join('');
 }
-$('#flt').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;const k=b.dataset.f;S.filter.has(k)?S.filter.delete(k):S.filter.add(k);renderToolbar();renderPane();S.mode==='ov'?composeOverlay():drawMarks();});
+$('#flt').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;const k=b.dataset.f;S.filter.has(k)?S.filter.delete(k):S.filter.add(k);renderToolbar();renderPane();if(S.mode==='3d'){S.d3.items.forEach(texFor);render3D();}else S.mode==='ov'?composeOverlay():drawMarks();});
 $('#prev').onclick=()=>{if(S.mode==='ov'){if(S.ov.page>1){S.ov.page--;S.ov.sel=null;refresh();}}else if(S.view.page>1){S.view.page--;S.view.sel=null;refresh();}};
 $('#next').onclick=()=>{if(S.mode==='ov'){if(S.master&&S.ov.page<S.master.pages.length){S.ov.page++;S.ov.sel=null;refresh();}}else{const d=docById(S.view.id);if(d&&S.view.page<d.pages.length){S.view.page++;S.view.sel=null;refresh();}}};
 const Z=()=>S.mode==='ov'?S.ov:S.view;
 $('#zi').onclick=()=>zoomCenter(1.4);
 $('#zo').onclick=()=>zoomCenter(1/1.4);
-$('#zf').onclick=()=>{Z().zoom=1;draw();};
-function draw(){if(!S.done)return Promise.resolve();return S.mode==='ov'?drawOverlay():showPage();}
+$('#zf').onclick=()=>{if(S.mode==='3d'){fit3D();return;}Z().zoom=1;draw();};
+function draw(){if(!S.done)return Promise.resolve();return S.mode==='3d'?draw3D():S.mode==='ov'?drawOverlay():showPage();}
 
 /* 右パネル */
 function setTab(t){S.tab=t;renderPane();}
@@ -962,7 +978,7 @@ function renderPane(){
   const P={iss:['#tIss','#pIss'],ly:['#tLy','#pLy'],memo:['#tMemo','#pMemo']};
   for(const k in P){$(P[k][0]).classList.toggle('on',S.tab===k);$(P[k][1]).hidden=S.tab!==k;}
   if(!S.done){$('#pIss').innerHTML='<div class="none-msg">照合すると、ここに指摘が並びます</div>';$('#nIss').textContent='';$('#pLy').innerHTML='';return;}
-  const docs=S.mode==='ov'?S.targets:[docById(S.view.id)];
+  const docs=S.mode!=='sg'?S.targets:[docById(S.view.id)];
   let html='',n=0;S.issueList=[];
   for(const d of docs){
     const items=issuesFor(d).filter(it=>S.filter.has(it.k));n+=items.length;const col=d.role==='master'?MASTER_TINT:d.color;
@@ -979,7 +995,7 @@ function renderPane(){
 $('#pIss').addEventListener('click',e=>{const li=e.target.closest('[data-iss]');if(!li)return;const it=S.issueList[+li.dataset.iss];closeSheets();focusTok(it.doc,it.t);});
 async function focusTok(d,t){
   S.view.id=d.id;S.view.sel=t;S.view.page=t.page;
-  if(S.mode!=='sg'){S.mode='sg';$('#mOv').classList.remove('on');$('#mSg').classList.add('on');$('#ov').hidden=true;$('#cv').hidden=false;}
+  if(S.mode!=='sg'){S.mode='sg';['#mOv','#m3'].forEach(x=>$(x).classList.remove('on'));$('#mSg').classList.add('on');$('#ov').hidden=true;$('#cv').hidden=false;$('#stage').hidden=false;$('#v3').hidden=true;$('#center').classList.remove('is3d');}
   if(S.view.zoom<2)S.view.zoom=2;
   renderSide();renderToolbar();renderPane();
   await showPage();showTip(d,t);
@@ -1050,6 +1066,7 @@ const layersOnPage=()=>S.ov.layers.filter(l=>l.master||l.doc.pages[l.page-1].ali
 const layerByKey=k=>S.ov.layers.find(l=>l.key===k);
 function renderLayers(){
   if(!S.done){$('#pLy').innerHTML='';return;}
+  if(S.mode==='3d'){renderLayers3D();return;}
   const ls=layersOnPage();
   let h=`<div class="lyh"><div class="seg"><button data-om="tint" class="${S.ov.mode==='tint'?'on':''}">色分け</button><button data-om="orig" class="${S.ov.mode==='orig'?'on':''}">元の色</button></div><span>上ほど手前</span></div><ul class="lys">`;
   h+=ls.map((l,i)=>{
@@ -1183,6 +1200,7 @@ $('#dlPop').addEventListener('click',async e=>{
   try{
     if(k==='pdf'){const c=docById(S.view.id),d=S.mode==='sg'&&c&&c.role!=='master'?c:S.targets[0];toast('PDFを作成中');await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
     if(k==='pdfs')for(const d of S.targets){toast(`PDFを作成中：${short(d.name)}`);await save(short(d.name)+'_照合済.pdf',await annotatedPdf(d),'application/pdf');}
+    if(k==='png'&&S.mode==='3d'){render3D();T3.renderer.domElement.toBlob(bl=>save(`3D_${stamp()}.png`,bl,'image/png'));return;}
     if(k==='png'){if(S.mode!=='ov')setMode('ov');await drawOverlay();ovc.toBlob(bl=>save(`重ね合わせ_p${S.ov.page}_${stamp()}.png`,bl,'image/png'));}
     if(k==='txt')await save(`図面照合レポート_${stamp()}.txt`,'\ufeff'+report(),'text/plain;charset=utf-8');
     if(k==='csv')await save(`図面照合一覧_${stamp()}.csv`,csv(),'text/csv;charset=utf-8');
@@ -1191,45 +1209,233 @@ $('#dlPop').addEventListener('click',async e=>{
 });
 
 /* サンプル */
-async function makeSample(v){
+async function makeSample(vs){
+  if(!Array.isArray(vs))vs=[vs];
   const{PDFDocument,StandardFonts,rgb,degrees}=PDFLib,W=842;
-  const pdf=await PDFDocument.create(),pg=pdf.addPage([W,595]),font=await pdf.embedFont(StandardFonts.Helvetica),ink=rgb(.15,.18,.22),thin=rgb(.55,.6,.66);
-  const k=v.k||1,ox=v.ox||0,oy=v.oy||0,P=(x,y)=>[(v.mirror?W-x:x)*k+ox,y*k+oy];
-  const T=(s,x,y,size=9,rot=0)=>{let px=x;if(v.mirror)px=rot?x-0.7*size:x+font.widthOfTextAtSize(s,size);const[a,b]=P(px,y);pg.drawText(s,{x:a,y:b,size:size*k,font,color:ink,rotate:degrees(rot)});};
-  const L=(x1,y1,x2,y2,c=thin,w=.6,dash)=>{const[a,b]=P(x1,y1),[e,f]=P(x2,y2);pg.drawLine({start:{x:a,y:b},end:{x:e,y:f},thickness:w,color:c,dashArray:dash});};
-  const C=(x,y,r)=>{const[a,b]=P(x,y);pg.drawCircle({x:a,y:b,size:r*k,borderColor:ink,borderWidth:.7});};
-  if(v.section)v.section(T,L);
-  else{
-    const X=[150,330,510,690],Y=[130,290,450];
-    X.forEach((x,i)=>{L(x,100,x,500,thin,.5,[6,3]);C(x,515,11);T('X'+(i+1),x-6,511,9);});
-    Y.forEach((y,i)=>{L(120,y,720,y,thin,.5,[6,3]);C(100,y,11);T('Y'+(i+1),94,y-4,9);});
-    for(let i=0;i<3;i++){L(X[i],545,X[i+1],545,ink);T(v.xs[i].toLocaleString('en-US'),(X[i]+X[i+1])/2-12,549);}
-    L(X[0],565,X[3],565,ink);T(v.xt.toLocaleString('en-US'),(X[0]+X[3])/2-15,569);
-    for(let i=0;i<2;i++){L(60,Y[i],60,Y[i+1],ink);T(v.ys[i].toLocaleString('en-US'),56,(Y[i]+Y[i+1])/2-12,9,90);}
-    L(40,Y[0],40,Y[2],ink);T(v.yt.toLocaleString('en-US'),36,(Y[0]+Y[2])/2-12,9,90);
-    (v.walls||[]).forEach(w=>L(...w,ink,1.6));
+  const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),ink=rgb(.15,.18,.22),thin=rgb(.55,.6,.66);
+  for(const v of vs){
+    const pg=pdf.addPage([W,595]);
+    const k=v.k||1,ox=v.ox||0,oy=v.oy||0,th=(v.rot||0)*Math.PI/180,co=Math.cos(th),si=Math.sin(th);
+    const P=(x,y)=>{const mx=v.mirror?W-x:x;return[k*(co*mx-si*y)+ox,k*(si*mx+co*y)+oy];};
+    const T=(s,x,y,size=9,rot=0)=>{let px=x;if(v.mirror)px=rot?x-0.7*size:x+font.widthOfTextAtSize(s,size);const[a,b]=P(px,y);pg.drawText(s,{x:a,y:b,size:size*k,font,color:ink,rotate:degrees(rot+(v.rot||0))});};
+    const L=(x1,y1,x2,y2,c=thin,w=.6,dash)=>{const[a,b]=P(x1,y1),[e,f]=P(x2,y2);pg.drawLine({start:{x:a,y:b},end:{x:e,y:f},thickness:w,color:c,dashArray:dash});};
+    const C=(x,y,r)=>{const[a,b]=P(x,y);pg.drawCircle({x:a,y:b,size:r*k,borderColor:ink,borderWidth:.7});};
+    const X=[150,330,510,690];
+    if(v.section)v.section(T,L,C);
+    else if(v.elev){
+      // 立面図：通り芯（X1〜X4）と階高（GL・1FL・2FL・RFL）
+      const lv=[['GL',120],['1FL',127.5],['2FL',262.5],['RFL',397.5]];
+      X.forEach((x,i)=>{L(x,95,x,420,thin,.5,[6,3]);C(x,80,11);T('X'+(i+1),x-6,76,9);});
+      lv.forEach(([n,y],i)=>{L(120,y,720,y,i?thin:ink,i?.6:1.6,i?[8,3]:undefined);T(n,726,y-3,8);});
+      L(150,127.5,150,397.5,ink,1.4);L(690,127.5,690,397.5,ink,1.4);
+      const h=v.h||[2700,2700];
+      L(60,127.5,60,397.5,ink);T(h[0].toLocaleString('en-US'),56,180,9,90);T(h[1].toLocaleString('en-US'),56,315,9,90);
+      L(40,127.5,40,397.5,ink);T((h[0]+h[1]).toLocaleString('en-US'),36,245,9,90);
+      for(let i=0;i<3;i++)T('3,600',(X[i]+X[i+1])/2-12,58,9);T('10,800',405,44,9);
+      (v.eq||[]).forEach(e=>{T(e[0],e[1],e[2],8);if(e[3])L(e[1]-10,e[2]-6,e[1]+e[3],e[2]-6,ink,1.2);});
+    }else{
+      const Y=[130,290,450];
+      X.forEach((x,i)=>{L(x,100,x,500,thin,.5,[6,3]);C(x,515,11);T('X'+(i+1),x-6,511,9);});
+      Y.forEach((y,i)=>{L(120,y,720,y,thin,.5,[6,3]);C(100,y,11);T('Y'+(i+1),94,y-4,9);});
+      for(let i=0;i<3;i++){L(X[i],545,X[i+1],545,ink);T(v.xs[i].toLocaleString('en-US'),(X[i]+X[i+1])/2-12,549);}
+      L(X[0],565,X[3],565,ink);T(v.xt.toLocaleString('en-US'),(X[0]+X[3])/2-15,569);
+      for(let i=0;i<2;i++){L(60,Y[i],60,Y[i+1],ink);T(v.ys[i].toLocaleString('en-US'),56,(Y[i]+Y[i+1])/2-12,9,90);}
+      L(40,Y[0],40,Y[2],ink);T(v.yt.toLocaleString('en-US'),36,(Y[0]+Y[2])/2-12,9,90);
+      (v.walls||[]).forEach(w=>L(...w,ink,1.6));
+    }
+    (v.extra||[]).forEach(e=>T(e[0],e[1],e[2],e[3]||9,e[4]||0));
+    pg.drawText(v.title,{x:600,y:40,size:11,font,color:ink});pg.drawText('SCALE 1:100',{x:600,y:26,size:8,font,color:ink});pg.drawText('2026.11.26',{x:720,y:26,size:8,font,color:ink});
   }
-  v.extra.forEach(e=>T(e[0],e[1],e[2],e[3]||9,e[4]||0));
-  pg.drawText(v.title,{x:600,y:40,size:11,font,color:ink});pg.drawText('SCALE 1:100',{x:600,y:26,size:8,font,color:ink});pg.drawText('2026.11.26',{x:720,y:26,size:8,font,color:ink});
   return pdf.save();
 }
 async function loadSample(){
   const base={xs:[3600,3600,3600],xt:10800,ys:[2700,2700],yt:5400},walls=[[150,290,330,290],[330,130,330,450],[510,290,690,290]];
   const ex=[['LDK',220,370,10],['BED',410,370,10],['W1800 H2400',190,300,8],['W900 H2100',380,300,8],['CH2400',220,355,8],['FL+150',560,200,8],['GL-50',560,186,8],['WIC',600,370,10],['1,200',560,330,8]];
   const rep=(a,f,t)=>a.map(e=>e[0]===f?[t,...e.slice(1)]:e);
+  const eq=[['AC FL+2,200',220,232,60],['WINDOW H2,000',410,200]];
   const vars=[
-    ['完成図_1階平面図.pdf','master',{...base,walls,title:'AS-BUILT 1F PLAN',extra:ex}],
+    ['完成図_1階平面図・南立面図.pdf','master',[{...base,walls,title:'AS-BUILT 1F PLAN',extra:ex},{elev:true,title:'AS-BUILT SOUTH ELEVATION',eq}]],
     ['A-101_意匠_1階平面詳細図.pdf','target',{...base,walls,xs:[3600,3650,3600],xt:10850,title:'A-101 1F PLAN DETAIL',extra:rep(ex,'W1800 H2400','W1800 H2000')}],
     ['S-201_構造_1階床伏図.pdf','target',{...base,ys:[2700,2750],k:0.8,ox:90,oy:50,title:'S-201 1F FRAMING',extra:[['G1 300x600',230,296,8],['C1 600x600',140,140,8],['FL+150',560,200,8],['1,200',560,330,8]]}],
     ['RC-101_1階天井見上げ図.pdf','target',{...base,walls:[[150,290,330,290],[330,130,330,420],[510,290,690,290]],mirror:true,title:'RC-101 1F CEILING',extra:[['LDK',220,370,10],['BED',410,370,10],['CH2450',220,355,8],['CH2300',410,355,8],['WIC',600,370,10]]}],
-    ['A-301_断面図.pdf','target',{title:'A-301 SECTION',extra:[['2FL',80,402,9],['1FL',80,192,9],['GL',80,152,9],['2,700',60,260,9,90],['3,000',40,280,9,90],['CH2400',300,300,9],['FL+150',300,170,8]],
+    ['E-101_電気_1階平面図.pdf','target',{...base,walls,rot:90,k:0.55,ox:600,oy:40,title:'E-101 1F ELECTRICAL',extra:rep(ex,'1,200','1,250')}],
+    ['M-301_設備_南立面図.pdf','target',{elev:true,k:0.85,ox:70,oy:40,title:'M-301 SOUTH ELEVATION',eq:[['AC FL+2,250',220,232,60],['WINDOW H2,000',410,200]]}],
+    ['A-202_意匠_北立面図.pdf','target',{elev:true,mirror:true,title:'A-202 NORTH ELEVATION',eq:[['WINDOW H2,000',300,200]]}],
+    ['A-301_断面図.pdf','target',{title:'A-301 SECTION',extra:[['2FL',80,402,9],['1FL',80,192,9],['GL',80,152,9],['2,700',60,260,9,90],['3,000',40,280,9,90],['CH2400',300,300,9],['FL+150',300,170,8],['Y1',150,120,9],['Y2',390,120,9],['Y3',630,120,9]],
       section:(T,L)=>{L(120,150,720,150);L(120,190,720,190,undefined,1.4);L(120,400,720,400,undefined,1.4);L(150,190,150,560,undefined,1.4);L(690,190,690,560,undefined,1.4);L(70,190,70,400);L(50,150,50,400);}}],
     ['施工図_内装_1階平面詳細.pdf','target',{...base,walls,xs:[3600,3650,3600],xt:10850,title:'SHOP DWG INT-01',extra:ex.slice(0,6)}],
   ];
-  S.master=null;S.targets=[];S.view.id=null;S.ov.layers=[];
+  S.master=null;S.targets=[];S.view.id=null;S.ov.layers=[];S.d3.vis={};
   for(const[n,role,v]of vars){const d=newDoc(n,await makeSample(v),role,true);if(role==='master')S.master=d;else S.targets.push(d);}
   await run();toast('サンプルを表示中');
 }
+
+/* 3D表示：平面図を床に、立面図・断面図を通り芯の位置に立てて配置する */
+const THREE_SRC='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',THREE_SRI='sha384-CI3ELBVUz9XQO+97x6nwMDPosPR5XvsxW2ua7N1Xeygeh1IxtgqtCkGfQY9WWdHu';
+const ORBIT_SRC='https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js',ORBIT_SRI='sha384-wagZhIFgY4hD+7awjQjR4e2E294y6J2HSnd8eTNc15ZubTeQeVRZwhQJ+W6hnBsf';
+S.d3={items:[],no:[],dirty:true,vis:{}};
+async function ensure3D(){
+  if(!window.THREE)await loadScript(THREE_SRC,THREE_SRI).catch(()=>{throw new Error('3D部品を読み込めません');});
+  if(!THREE.OrbitControls)await loadScript(ORBIT_SRC,ORBIT_SRI).catch(()=>{throw new Error('3D部品を読み込めません');});
+}
+const isGrid=t=>/^[A-Z]{1,2}\d{1,2}$|^\d{1,2}$/.test(t)&&!/^(GL|FL|SL|RF)\d*$/.test(t);
+const VERT_GROUPS=['elev','section','frame','interior'];
+function gridExtent(P){
+  const g=P.labels.filter(l=>isGrid(l.t));const xs=g.map(l=>l.c[0]),ys=g.map(l=>l.c[1]);
+  if(!g.length)return{x0:0,x1:P.w,y0:0,y1:P.h};
+  return{x0:Math.min(...xs),x1:Math.max(...xs),y0:Math.min(...ys),y1:Math.max(...ys)};
+}
+function place3D(E,P){
+  // 立面の通り芯記号（X1など）と平面の通り芯記号を対応させ、横方向を平面のX軸かY軸に合わせる
+  const pl=new Map();P.labels.forEach(l=>{if(isGrid(l.t))(pl.get(l.t)||pl.set(l.t,[]).get(l.t)).push(l.c);});
+  const pairs=[];E.labels.forEach(l=>{const ps=pl.get(l.t);if(ps&&ps.length<=4)ps.forEach(p=>pairs.push({e:l.c,p,k:l.t}));});
+  if(pairs.length<2)return null;
+  const ext=gridExtent(P),tol=0.015*Math.hypot(P.w,P.h);let best=null;
+  for(const ax of[0,1])for(let i=0;i<pairs.length;i++)for(let j=0;j<pairs.length;j++){
+    if(pairs[i].k===pairs[j].k)continue;const de=pairs[j].e[0]-pairs[i].e[0];if(Math.abs(de)<1e-3)continue;
+    const a=(pairs[j].p[ax]-pairs[i].p[ax])/de;if(Math.abs(a)<0.05||Math.abs(a)>20)continue;const b=pairs[i].p[ax]-a*pairs[i].e[0];
+    const keys=new Set(pairs.filter(q=>Math.abs(a*q.e[0]+b-q.p[ax])<tol).map(q=>q.k));
+    if(!best||keys.size>best.n)best={ax,a,b,n:keys.size};
+  }
+  if(!best||best.n<2)return null;
+  const{ax,a,b}=best,s=Math.abs(a);
+  const lv=E.labels.find(l=>/^1[FS]L$/.test(l.t))||E.labels.find(l=>/^GL$/.test(l.t));
+  const gl=E.labels.filter(l=>isGrid(l.t));
+  const z0=lv?lv.c[1]:(gl.length?Math.max(...gl.map(l=>l.c[1])):0);
+  const sec=E.view&&E.view.group!=='elev',off=0.1*Math.max(ext.x1-ext.x0,ext.y1-ext.y0);
+  let pos,side;
+  if(ax===0){pos=sec?(ext.y0+ext.y1)/2:a>0?ext.y0-off:ext.y1+off;side=sec?'断面':a>0?'南面':'北面';}
+  else{pos=sec?(ext.x0+ext.x1)/2:a>0?ext.x1+off:ext.x0-off;side=sec?'断面':a>0?'東面':'西面';}
+  const toW=ax===0?e=>[a*e[0]+b,(e[1]-z0)*s,-pos]:e=>[pos,(e[1]-z0)*s,-(a*e[0]+b)];
+  return{toW,side,n:best.n,s};
+}
+function contentBox(pg){
+  // 通り芯記号・レベル記号の範囲＋余白を図面の中身とみなす（表題欄や余白を除く）
+  const L=pg.labels.filter(l=>isGrid(l.t)||/^(GL|\d+[FS]L|RFL)$/.test(l.t));if(L.length<2)return null;
+  const xs=L.map(l=>l.c[0]),ys=L.map(l=>l.c[1]);let x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const pad=0.15*Math.max(x1-x0,y1-y0,20);return{x0:x0-pad,x1:x1+pad,y0:y0-pad,y1:y1+pad};
+}
+function planPage(){const i=S.master.pages.findIndex(p=>p.view&&p.view.group==='plan');return i<0?(S.master.pages.length?0:-1):i;}
+function collect3D(){
+  const M=S.master,pi=planPage(),items=[],no=[];if(pi<0)return{items,no};
+  const P=M.pages[pi],pno=pi+1,place=new Map();
+  items.push({key:`m${pno}`,doc:M,page:pno,pg:P,toW:p=>[p[0],0,-p[1]],kind:'plan',why:'基準の平面'});
+  M.pages.forEach((pg,i)=>{if(i===pi||!pg.view||!VERT_GROUPS.includes(pg.view.group))return;const f=place3D(pg,P);
+    if(f){place.set(i+1,f);items.push({key:`m${i+1}`,doc:M,page:i+1,pg,toW:f.toW,kind:'elev',why:`${pg.view.name}・${f.side}`});}
+    else no.push(`${short(M.name)} p.${i+1}：通り芯記号が平面図と対応しません`);});
+  let lift=0;
+  S.targets.forEach(d=>d.pages.forEach((pg,i)=>{
+    const key=`d${d.id}p${i+1}`,al=pg.align;
+    if(al&&al.ok&&al.mp===pno){const A=al.M,h=(++lift)*0.0015*Math.hypot(P.w,P.h);items.push({key,doc:d,page:i+1,pg,toW:p=>{const q=ap(A,p);return[q[0],h,-q[1]];},kind:'plan',why:'平面に重ね'});return;}
+    if(al&&al.ok&&place.has(al.mp)){const f=place.get(al.mp),A=al.M;items.push({key,doc:d,page:i+1,pg,toW:p=>f.toW(ap(A,p)),kind:'elev',why:`完成図の${f.side}に重ね`});return;}
+    if(pg.view&&VERT_GROUPS.includes(pg.view.group)){const f=place3D(pg,P);
+      if(f){items.push({key,doc:d,page:i+1,pg,toW:f.toW,kind:'elev',why:`${pg.view.name}・${f.side}`});return;}}
+    no.push(`${short(d.name)}${d.pages.length>1?' p.'+(i+1):''}：${pg.view&&pg.view.group==='plan'?'完成図の平面と重ならない':'通り芯記号で位置を特定できない'}`);
+  }));
+  return{items,no};
+}
+const T3={};
+function texFor(it){
+  // 線を図面の色にして背景を透明に（重ねても下が透ける）、マーカーを上に描く
+  const col=it.doc.role==='master'?MASTER_TINT:it.doc.color;
+  if(!it.base||it.baseCol!==col){
+    const c=it.raw,vp=it.vp;it.base=tint(c,col);it.baseCol=col;
+  }
+  const c=it.tex||(it.tex=document.createElement('canvas'));c.width=it.base.width;c.height=it.base.height;
+  const x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);x.drawImage(it.base,0,0);
+  const toPx=q=>{const v=it.vp.convertToViewportPoint(q[0],q[1]);return[v[0]-it.off[0],v[1]-it.off[1]];};
+  if(it.doc.role!=='master'){
+    x.globalAlpha=0.6;for(const t of it.pg.nums){if(!S.filter.has(t.status))continue;x.fillStyle=tokColor(it.doc,t);fillQuad(x,t.quad,toPx);}
+    x.globalAlpha=1;x.strokeStyle=colOf('ng');x.lineWidth=Math.max(2,c.width/700);
+    if(S.filter.has('ng'))for(const t of it.pg.nums)if(t.status==='ng'){const p=toPx(t.c);x.beginPath();x.arc(p[0],p[1],Math.max(c.width/90,dist(toPx(t.quad[0]),toPx(t.quad[2]))*0.8),0,Math.PI*2);x.stroke();}
+  }else{x.globalAlpha=0.45;for(const t of it.pg.nums){const cl=tokColor(it.doc,t);if(!cl)continue;x.fillStyle=cl;fillQuad(x,t.quad,toPx);}x.globalAlpha=1;}
+  if(it.texture)it.texture.needsUpdate=true;
+  return c;
+}
+async function build3D(){
+  await ensure3D();
+  const host=$('#v3');
+  if(!T3.renderer){
+    T3.renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+    T3.renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));host.appendChild(T3.renderer.domElement);
+    T3.scene=new THREE.Scene();T3.camera=new THREE.PerspectiveCamera(40,1,1,1e6);
+    T3.controls=new THREE.OrbitControls(T3.camera,T3.renderer.domElement);T3.controls.enableDamping=false;T3.controls.screenSpacePanning=true;
+    T3.controls.addEventListener('change',render3D);
+    new ResizeObserver(()=>{if(S.mode==='3d')size3D();}).observe(host);
+    let down=null;
+    T3.renderer.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY];});
+    T3.renderer.domElement.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<5)pick3D(e);down=null;});
+  }
+  const bg=getComputedStyle(document.body).getPropertyValue('--sunken').trim()||'#eceff3';T3.scene.background=new THREE.Color(bg);
+  T3.scene.children.slice().forEach(o=>{T3.scene.remove(o);if(o.geometry)o.geometry.dispose();if(o.material){if(o.material.map)o.material.map.dispose();o.material.dispose();}});
+  const{items,no}=collect3D();S.d3.items=items;S.d3.no=no;
+  for(const it of items){
+    const page=await it.doc.pdf.getPage(it.page),base=page.getViewport({scale:1}),sc=Math.min(5,3200/Math.max(base.width,base.height)),vp=page.getViewport({scale:sc});
+    const c=document.createElement('canvas');c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);await page.render({canvasContext:x,viewport:vp}).promise;
+    let px0=0,py0=0,pw=c.width,ph=c.height;const bb=contentBox(it.pg);
+    if(bb){const q=[[bb.x0,bb.y0],[bb.x1,bb.y0],[bb.x1,bb.y1],[bb.x0,bb.y1]].map(a=>vp.convertToViewportPoint(a[0],a[1])),qx=q.map(a=>a[0]),qy=q.map(a=>a[1]);
+      px0=Math.max(0,Math.floor(Math.min(...qx)));py0=Math.max(0,Math.floor(Math.min(...qy)));pw=Math.min(c.width,Math.ceil(Math.max(...qx)))-px0;ph=Math.min(c.height,Math.ceil(Math.max(...qy)))-py0;}
+    const cc=document.createElement('canvas');cc.width=pw;cc.height=ph;cc.getContext('2d').drawImage(c,px0,py0,pw,ph,0,0,pw,ph);
+    it.raw=cc;it.off=[px0,py0];it.vp=vp;it.base=null;
+    const cs=[[0,0],[pw,0],[pw,ph],[0,ph]].map(([a,b2])=>it.toW(vp.convertToPdfPoint(a+px0,b2+py0)));
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(cs.flat(),3));
+    g.setAttribute('uv',new THREE.Float32BufferAttribute([0,1,1,1,1,0,0,0],2));g.setIndex([0,1,2,0,2,3]);
+    it.texture=new THREE.CanvasTexture(texFor(it));it.texture.anisotropy=8;
+    const st=S.d3.vis[it.key]||(S.d3.vis[it.key]={visible:true,opacity:it.kind==='plan'&&it.doc.role==='master'?100:90});
+    it.mesh=new THREE.Mesh(g,new THREE.MeshBasicMaterial({map:it.texture,transparent:true,side:THREE.DoubleSide,depthWrite:false,opacity:st.opacity/100}));
+    it.mesh.visible=st.visible;it.mesh.renderOrder=it.kind==='plan'?0:1;it.mesh.userData.it=it;T3.scene.add(it.mesh);
+  }
+  const box=new THREE.Box3();items.forEach(it=>box.expandByObject(it.mesh));
+  T3.box=box;const sz=box.getSize(new THREE.Vector3()),ctr=box.getCenter(new THREE.Vector3());
+  const grid=new THREE.GridHelper(Math.max(sz.x,sz.z)*1.6,24,0x9aa4b2,0xd5dae1);grid.position.set(ctr.x,-0.5,ctr.z);grid.material.transparent=true;grid.material.opacity=0.5;T3.scene.add(grid);
+  T3.pick=new THREE.Mesh(new THREE.SphereGeometry(Math.max(sz.x,sz.z)*0.008,16,12),new THREE.MeshBasicMaterial({color:0x111111}));T3.pick.visible=false;T3.scene.add(T3.pick);
+  S.d3.dirty=false;size3D();fit3D();
+  return true;
+}
+function size3D(){const h=$('#v3');if(!T3.renderer||!h.clientWidth)return;T3.renderer.setSize(h.clientWidth,h.clientHeight);T3.camera.aspect=h.clientWidth/h.clientHeight;T3.camera.updateProjectionMatrix();render3D();}
+function fit3D(){
+  if(!T3.box)return;const sz=T3.box.getSize(new THREE.Vector3()),ctr=T3.box.getCenter(new THREE.Vector3()),r=Math.max(sz.x,sz.y,sz.z);
+  const dv=new THREE.Vector3(-0.55,0.75,1).normalize().multiplyScalar(r*1.7);T3.camera.position.copy(ctr).add(dv);T3.camera.near=r/500;T3.camera.far=r*20;T3.camera.updateProjectionMatrix();
+  T3.controls.target.copy(ctr);T3.controls.update();render3D();
+}
+function render3D(){if(T3.renderer&&S.mode==='3d')T3.renderer.render(T3.scene,T3.camera);}
+function pick3D(e){
+  const r=T3.renderer.domElement.getBoundingClientRect(),m=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height)*2+1);
+  const rc=new THREE.Raycaster();rc.setFromCamera(m,T3.camera);
+  const hits=rc.intersectObjects(S.d3.items.filter(it=>it.mesh.visible).map(it=>it.mesh));
+  let best=null;
+  for(const h of hits){
+    const it=h.object.userData.it,px=h.uv.x*it.raw.width+it.off[0],py=(1-h.uv.y)*it.raw.height+it.off[1],pp=it.vp.convertToPdfPoint(px,py),tolp=Math.max(10,it.raw.width/120)/it.vp.scale;
+    let bt=null,bd=tolp;for(const t of it.pg.nums){if(it.doc.role!=='master'&&!S.filter.has(t.status))continue;const d=dist(t.c,pp);if(d<bd){bd=d;bt=t;}}
+    if(bt){best={it,t:bt};break;}
+  }
+  if(best){const w=best.it.toW(best.t.c);T3.pick.position.set(w[0],w[1],w[2]);T3.pick.visible=true;showTip(best.it.doc,best.t);}
+  else{T3.pick.visible=false;$('#tip').hidden=true;}
+  render3D();
+}
+async function draw3D(){
+  try{if(S.d3.dirty||!S.d3.items.length)await build3D();else{S.d3.items.forEach(texFor);size3D();}}
+  catch(e){console.error(e);toast(e.message||'3D表示に失敗しました');}
+  renderToolbar();renderLayers();
+}
+function renderLayers3D(){
+  const it=S.d3.items;
+  let h=`<div class="lyh"><span>3Dに配置した図面</span><button class="pb" id="fit3" style="height:30px">視点を戻す</button></div><ul class="lys">`;
+  h+=it.map(x=>{const st=S.d3.vis[x.key]||{visible:true,opacity:90},name=`${short(x.doc.name)}${x.doc.pdf.numPages>1?' p.'+x.page:''}`,col=x.doc.role==='master'?MASTER_TINT:x.doc.color;
+    return`<li class="ly${st.visible?'':' off'}"><button class="ib${st.visible?' on':''}" data-v3="${x.key}" aria-label="${esc(name)}の表示切替">${svg(st.visible?'eye':'eyeoff')}</button>
+      <span class="k" style="background:${col}"></span><span class="nm" title="${esc(name)}">${esc(name)}</span><span></span>
+      <span class="x2"><input type="range" data-o3="${x.key}" min="0" max="100" value="${st.opacity}" aria-label="不透明度"></span><span class="why">${esc(x.why)}</span></li>`;}).join('')+'</ul>';
+  if(S.d3.no.length)h+=`<div class="nol"><b>3Dに配置できない図面</b>${S.d3.no.map(t=>`<div>${esc(t)}</div>`).join('')}</div>`;
+  $('#pLy').innerHTML=h;
+}
+$('#pLy').addEventListener('click',e=>{
+  if(e.target.closest('#fit3')){fit3D();return;}
+  const b=e.target.closest('[data-v3]');if(!b)return;const st=S.d3.vis[b.dataset.v3];st.visible=!st.visible;
+  const it=S.d3.items.find(x=>x.key===b.dataset.v3);if(it)it.mesh.visible=st.visible;renderLayers3D();renderToolbar();render3D();
+});
+$('#pLy').addEventListener('input',e=>{const k=e.target.dataset.o3;if(!k)return;const st=S.d3.vis[k];st.opacity=+e.target.value;const it=S.d3.items.find(x=>x.key===k);if(it){it.mesh.material.opacity=st.opacity/100;render3D();}});
 
 /* パネル（PC：表示切替／タブレット：引き出し／スマホ：下から出るシート） */
 const mqT=matchMedia('(max-width:1199px)'),mqM=matchMedia('(max-width:767px)'),B=document.body.classList;
@@ -1274,6 +1480,7 @@ document.addEventListener('keydown',e=>{
   else if(k==='0'){Z().zoom=1;draw();}
   else if(k==='1'){setMode('ov');}
   else if(k==='2'){setMode('sg');}
+  else if(k==='3'){setMode('3d');}
   else if(k==='Escape'){$('#tip').hidden=true;$('#dlPop').hidden=true;closeSheets();}
 });
 
