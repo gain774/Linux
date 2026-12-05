@@ -1608,6 +1608,7 @@ function applyShow(){
   for(const k in T3.parts)T3.parts[k].visible=!!sh[k];
   const m=S.d3.model;if(m&&!m.err)T3.clip.constant=m.base+m.height*S.d3.clip/100+1;
   if(T3.docPlanes)for(const id in T3.docPlanes)T3.docPlanes[id].forEach(o=>o.visible=!S.d3.hide[id]);
+  if(T3.floorFill)T3.floorFill.visible=!(S.survey&&sh.survey&&T3.parts.survey&&T3.parts.survey.children.length);
   if(T3.det)T3.det.forEach(o=>{o.visible=!!sh[o.userData.part]&&!(o.userData.doc!=null&&S.d3.hide[o.userData.doc]);});
 }
 async function build3D(){
@@ -1619,7 +1620,7 @@ async function build3D(){
   const k=m.k,b=m.base,h=m.height,W=p=>new THREE.Vector3(p[0]*k,b,-p[1]*k);T3.parts={};
   // 壁：完成図の太線を階高まで立ち上げる
   const wallG=new THREE.Group();
-  const mat=new THREE.MeshStandardMaterial({color:0xe7ebf0,roughness:0.9,metalness:0,transparent:true,opacity:0.9,clippingPlanes:[T3.clip],side:THREE.DoubleSide});
+  const mat=new THREE.MeshStandardMaterial({color:0xe7ebf0,roughness:0.9,metalness:0,transparent:true,opacity:0.6,clippingPlanes:[T3.clip],side:THREE.DoubleSide});
   const im=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),mat,Math.max(1,m.walls.length)),o=new THREE.Object3D(),edge=[];
   m.walls.forEach((s,i)=>{const A=W(s.a),Bv=W(s.b),len=A.distanceTo(Bv),th=Math.max(s.fill?40:s.w*k,40);
     o.position.set((A.x+Bv.x)/2,b+h/2,(A.z+Bv.z)/2);o.rotation.set(0,-Math.atan2(Bv.z-A.z,Bv.x-A.x),0);o.scale.set(len,h,th);o.updateMatrix();im.setMatrixAt(i,o.matrix);
@@ -1628,7 +1629,7 @@ async function build3D(){
   const eg=new THREE.BufferGeometry();eg.setAttribute('position',new THREE.Float32BufferAttribute(edge,3));
   wallG.add(new THREE.LineSegments(eg,new THREE.LineBasicMaterial({color:0x5b6472,clippingPlanes:[T3.clip]})));sc.add(wallG);T3.parts.wall=wallG;
   // 床：完成図の平面図をそのまま床に敷く
-  const lift=(m.fl?Math.max(0,...m.fl.uniq):0)+3,fl=await pagePlane(S.master,m.pno,m.P,p=>[p[0]*k,b+lift,-p[1]*k],MASTER_TINT,0.85);fl.renderOrder=0;sc.add(fl);T3.parts.floor=fl;T3.parts.steps=addFloor(sc,m);await addAllDetails(sc,m);
+  const lift=(m.fl?Math.max(0,...m.fl.uniq):0)+3,fl=await pagePlane(S.master,m.pno,m.P,p=>[p[0]*k,b+lift,-p[1]*k],MASTER_TINT,0.85);fl.renderOrder=4;fl.material.polygonOffset=true;fl.material.polygonOffsetFactor=-2;fl.material.polygonOffsetUnits=-2;sc.add(fl);T3.parts.floor=fl;T3.parts.steps=addFloor(sc,m);await addAllDetails(sc,m);
   // 通り芯
   const gg=new THREE.Group(),gp=[];m.grid.forEach(s=>{const A=W(s.a),Bv=W(s.b);gp.push(A.x,b+8,A.z,Bv.x,b+8,Bv.z);});
   if(gp.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(gp,3));gg.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x0d7a6f,transparent:true,opacity:0.6})));}
@@ -1660,7 +1661,10 @@ async function build3D(){
 function size3D(){const h=$('#v3');if(!T3.renderer||!h.clientWidth)return;T3.renderer.setSize(h.clientWidth,h.clientHeight);T3.camera.aspect=h.clientWidth/h.clientHeight;T3.camera.updateProjectionMatrix();render3D();}
 const VIEWS3={iso:[-0.55,0.75,1],top:[0,1,0.001],S:[0,0.18,1],N:[0,0.18,-1],E:[1,0.18,0],W:[-1,0.18,0]};
 function setView(v){
-  if(!T3.box)return;S.d3.view=v;const sz=T3.box.getSize(new THREE.Vector3()),ctr=T3.box.getCenter(new THREE.Vector3()),r=Math.max(sz.x,sz.y,sz.z);
+  if(!T3.box)return;
+  // 真上から見るときは、平面図と同じく床から約1,100mmで切断する
+  if(v==='top'&&S.d3.clip===100){S.d3.clip=40;applyShow();if(S.tab==='ly')renderLayers3D();}
+  else if(v!=='top'&&S.d3.view==='top'&&S.d3.clip===40){S.d3.clip=100;applyShow();if(S.tab==='ly')renderLayers3D();}S.d3.view=v;const sz=T3.box.getSize(new THREE.Vector3()),ctr=T3.box.getCenter(new THREE.Vector3()),r=Math.max(sz.x,sz.y,sz.z);
   T3.camera.position.copy(ctr).add(new THREE.Vector3(...VIEWS3[v]).normalize().multiplyScalar(r*1.5));T3.camera.near=r/500;T3.camera.far=r*30;T3.camera.updateProjectionMatrix();
   T3.controls.target.copy(ctr);T3.controls.update();document.querySelectorAll('#views [data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===v));render3D();
 }
@@ -1730,7 +1734,7 @@ function addFloor(sc,m){
       const h=b+F.lv[o],c=levelColor(F,F.lv[o]),x0=X(x),x1=X(e+1),z0=Z(y),z1=Z(y+1);
       pos.push(x0,h,z0,x1,h,z0,x1,h,z1,x0,h,z0,x1,h,z1,x0,h,z1);for(let i=0;i<6;i++)col.push(c.r,c.g,c.b);x=e+1;}}
   const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));gg.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
-  g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.55,polygonOffset:true,polygonOffsetFactor:1})));
+  const fill=new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.55,depthWrite:false,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}));fill.renderOrder=1;g.add(fill);T3.floorFill=fill;
   // 段差の境目：濃い線と、立ち上がり面と、「段差◯mm」
   const size=Math.max(F.wx1-F.wx0,F.wy1-F.wy0)*F.cs*k;
   for(const s of F.steps){
@@ -1792,7 +1796,7 @@ function addSurveySurface(sc,m,pins){
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const a=at(i,j),b=at(i+1,j),c=at(i+1,j+1),d=at(i,j+1);if(!(a.ok&&b.ok&&c.ok&&d.ok))continue;
     for(const v of[a,b,c,a,c,d]){pos.push(v.x,v.h+1,v.z);const cl=devColor(v.dev,tol);col.push(cl.r,cl.g,cl.b);}}
   const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));gg.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
-  g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.8})));
+  const sm=new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.8,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));sm.renderOrder=3;g.add(sm);
   sc.add(g);return g;
 }
 async function readSurvey(f){
@@ -1959,10 +1963,10 @@ async function addAllDetails(sc,m){
     for(let y=R.wy0;y<=R.wy1;y++){let x=R.wx0;while(x<=R.wx1){const o=R.own[y*Wc+x];if(o<0){x++;continue;}let e=x;while(e+1<=R.wx1&&R.own[y*Wc+e+1]>=0&&R.lv[R.own[y*Wc+e+1]]===R.lv[o])e++;
       const h=fl([(R.bb.x0+(x+0.5)*R.cs),(R.bb.y0+(y+0.5)*R.cs)])+R.lv[o],x0=X(x),x1=X(e+1),z0=Z(y),z1=Z(y+1);pos.push(x0,h,z0,x1,h,z0,x1,h,z1,x0,h,z0,x1,h,z1,x0,h,z1);x=e+1;}}
     const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-    g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({color:col||0xf1f3f6,transparent:true,opacity:col?0.28:0.42,side:THREE.DoubleSide,depthWrite:false,clippingPlanes:[T3.clip]})));
+    g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({color:col||0xf1f3f6,transparent:true,opacity:col?0.08:0.14,side:THREE.DoubleSide,depthWrite:false,clippingPlanes:[T3.clip]})));
     for(const st of R.steps){const lp=[],hi=Math.max(R.lv[st.a],R.lv[st.b]);for(const[x,y,dx,dy]of st.edges){if(dx)lp.push(X(x+1),b+hi,Z(y),X(x+1),b+hi,Z(y+1));else lp.push(X(x),b+hi,Z(y+1),X(x+1),b+hi,Z(y+1));}
       const lg=new THREE.BufferGeometry();lg.setAttribute('position',new THREE.Float32BufferAttribute(lp,3));g.add(new THREE.LineSegments(lg,new THREE.LineBasicMaterial({color:col||0x8a94a6})));}
-    R.seeds.forEach(s=>{const sp=labelSprite(`CH${fmt(s.value)}`,col||'#6b7280',size*0.016);const w=W(s.c);sp.position.set(w[0],fl(s.c)+s.value-size*0.012,w[1]);g.add(sp);});
+    const li=doc==null?0:1+S.targets.findIndex(x=>x.id===doc);R.seeds.forEach(s=>{const sp=labelSprite(`CH${fmt(s.value)}`,col||'#6b7280',size*0.016);const w=W(s.c);sp.position.set(w[0]+li*size*0.012,fl(s.c)+s.value-size*0.012-li*size*0.022,w[1]);g.add(sp);});
     reg(g,'ceil',doc);};
   addCeil(m.det.ceil,null,null);
   // 巾木・廻り縁（壁の両面）
