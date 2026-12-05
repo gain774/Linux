@@ -72,7 +72,7 @@ body.is3d .topbar{max-width:calc(100% - 300px)}
 .seg.sm{padding:2px;border-radius:8px;flex:none}.seg.sm button{height:26px;padding:0 10px;font-size:12px}.seg.sm button svg{width:14px;height:14px}
 .views{top:12px;right:12px;padding:3px}
 body.is3d #files2d,body.is3d #clearBtn,body.is3d #sub2,body.is3d #sub2d{display:none!important}
-body:not(.is3d) #model,body:not(.is3d) #views,body:not(.is3d) #hero3{display:none!important}
+body:not(.is3d) #tMs,body:not(.is3d) #model,body:not(.is3d) #views,body:not(.is3d) #hero3{display:none!important}
 .v3.busy{background:var(--sunken)}
 .mcard{margin:4px 12px 4px;padding:12px;border-radius:12px;background:var(--sunken);display:flex;flex-direction:column;gap:6px}
 .mrow{display:flex;justify-content:space-between;gap:8px;font-size:12px}.mrow span:first-child{color:var(--ink2)}.mrow small{color:var(--ink3);margin-left:4px}
@@ -348,10 +348,12 @@ dialog::backdrop{background:rgba(8,10,14,.45);backdrop-filter:blur(2px)}
     <div class="rt"><div class="seg" role="tablist">
       <button id="tIss" class="on" role="tab">指摘 <b id="nIss"></b></button>
       <button id="tLy" role="tab">レイヤー</button>
+      <button id="tMs" role="tab">実測</button>
       <button id="tMemo" role="tab">メモ</button>
     </div></div>
     <div class="scroll" id="pIss"></div>
     <div class="scroll" id="pLy" hidden></div>
+    <div class="scroll" id="pMs" hidden></div>
     <div class="scroll memo" id="pMemo" hidden><textarea id="memo" placeholder="この図面へのメモ（レポートに追記されます）"></textarea></div>
   </aside>
 </main>
@@ -380,6 +382,8 @@ dialog::backdrop{background:rgba(8,10,14,.45);backdrop-filter:blur(2px)}
     <label for="bL">下地（軽量鉄骨・胴縁）mm</label><input id="bL" type="number" min="0" step="0.5" value="45">
     <label for="bB">ボード・仕上材 mm</label><input id="bB" type="number" min="0" step="0.5" value="12.5">
     <label for="bO">空き・その他 mm</label><input id="bO" type="number" min="0" step="0.5" value="0">
+    <label for="bUmin">断熱の最小厚 mm（吸収に使える分）</label><input id="bUmin" type="number" min="0" step="0.5" value="25">
+    <label for="mTol">実測の許容（±mm）</label><input id="mTol" type="number" min="0" step="0.5" value="2">
     <label for="bTol">納まり差の許容（±mm）</label><input id="bTol" type="number" min="0" step="0.5" value="5">
     <label for="cFin">納まり差の色</label><input id="cFin" type="color" value="#9bbf2e">
     <h3>OCR（画像のPDF）</h3>
@@ -942,7 +946,7 @@ function buildComments(){
 function getCfg(){
   const n=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d;};
   return{tol:n('#tol',0),minDig:n('#minDig',2),excl:new Set($('#excl').value.split(/[,、\s]+/).map(x=>parseFloat(x.replace(/,/g,''))).filter(isFinite)),
-    codes:$('#codes').checked,posR:n('#posR',1),T:n('#bU',25)+n('#bL',45)+n('#bB',12.5)+n('#bO',0),ftol:n('#bTol',5),ocrMode:[S.master,...S.targets].every(d=>d&&d.sample)?'off':$('#ocrMode').value,ocrLang:$('#ocrLang').value,ocrRot:$('#ocrRot').checked,ocrVerify:$('#ocrVerify').checked,ocrConf:n('#ocrConf',80)/100};
+    codes:$('#codes').checked,posR:n('#posR',1),T:n('#bU',25)+n('#bL',45)+n('#bB',12.5)+n('#bO',0),ftol:n('#bTol',5),mtol:n('#mTol',2),ocrMode:[S.master,...S.targets].every(d=>d&&d.sample)?'off':$('#ocrMode').value,ocrLang:$('#ocrLang').value,ocrRot:$('#ocrRot').checked,ocrVerify:$('#ocrVerify').checked,ocrConf:n('#ocrConf',80)/100};
 }
 async function run(){
   if(!S.master){toast('基準の完成図PDFを追加してください');return;}
@@ -1041,6 +1045,7 @@ function setMode(m){
   if(m!=='3d')S.last2d=m;S.mode=m;const is3=m==='3d';
   $('#m2').classList.toggle('on',!is3);$('#m3').classList.toggle('on',is3);$('#mOv').classList.toggle('on',m==='ov');$('#mSg').classList.toggle('on',m==='sg');
   $('#ov').hidden=m!=='ov';$('#cv').hidden=m!=='sg';$('#stage').hidden=is3;$('#v3').hidden=!is3;$('#center').classList.toggle('is3d',is3);document.body.classList.toggle('is3d',is3);$('#tip').hidden=true;
+  if(!is3&&S.tab==='ms')S.tab='iss';
   if(m==='sg'&&!docById(S.view.id))S.view.id=S.targets[0]&&S.targets[0].id;refresh();}
 $('#m2').onclick=()=>setMode(S.last2d||'ov');$('#to2d').onclick=()=>setMode(S.last2d||'ov');
 $('#m3').onclick=()=>setMode('3d');
@@ -1069,7 +1074,7 @@ function draw(){if(!S.done)return Promise.resolve();return S.mode==='3d'?draw3D(
 
 /* 右パネル */
 function setTab(t){S.tab=t;renderPane();}
-$('#tIss').onclick=()=>setTab('iss');$('#tLy').onclick=()=>setTab('ly');$('#tMemo').onclick=()=>setTab('memo');
+$('#tIss').onclick=()=>setTab('iss');$('#tMs').onclick=()=>setTab('ms');$('#tLy').onclick=()=>setTab('ly');$('#tMemo').onclick=()=>setTab('memo');
 function shortIssue(t){
   const d=t.ref&&t.ref.value!=null?t.value-t.ref.value:0,df=d?`${d>0?'+':''}${fmt(d)}`:'';
   if(t.status==='ng')return{d:`→ ${t.ref.raw}${t.pos?'':'?'}`,df,b:isSus(t)?'完成図の誤記?':''};
@@ -1093,10 +1098,10 @@ function issuesFor(d){
   return items;
 }
 function renderPane(){
-  const P={iss:['#tIss','#pIss'],ly:['#tLy','#pLy'],memo:['#tMemo','#pMemo']};
+  const P={iss:['#tIss','#pIss'],ly:['#tLy','#pLy'],ms:['#tMs','#pMs'],memo:['#tMemo','#pMemo']};
   for(const k in P){$(P[k][0]).classList.toggle('on',S.tab===k);$(P[k][1]).hidden=S.tab!==k;}
   if(!S.done){$('#pIss').innerHTML='<div class="none-msg">照合すると、ここに指摘が並びます</div>';$('#nIss').textContent='';$('#pLy').innerHTML='';return;}
-  if(S.mode==='3d'){renderPane3D();renderLayers3D();return;}
+  if(S.mode==='3d'){renderPane3D();renderLayers3D();if(S.tab==='ms')renderMeasure();return;}
   const docs=S.mode!=='sg'?S.targets:[docById(S.view.id)];
   let html='',n=0;S.issueList=[];
   for(const d of docs){
@@ -1124,7 +1129,8 @@ async function focusTok(d,t){
 function showTip(d,t){
   const e=$('#tip');if(!t){e.hidden=true;return;}
   let c,txt;
-  if(d.role==='survey'){c=t.col;txt=`<b>測定 ${esc(fmt(t.z))}mm</b>　設計 FL${t.design>0?'+':t.design<0?'−':'±'}${esc(fmt(Math.abs(t.design)))} との差 <b>${esc(t.raw)}mm</b><br><span style="color:var(--ink3)">${esc(S.survey.origin||'')}から X ${esc(fmt(t.sx))}・Y ${esc(fmt(t.sy))} mm</span>`;}
+  if(d.role==='meas'){c=t.col;const r=t.r;txt=`<b>${esc(t.it.label)}</b><br>設計：${esc(t.it.grid)}通りから ${esc(fmt(Math.abs(t.it.design)))}mm・実測との差 <b>${esc(t.raw)}mm</b>${r.ink?`<br><span style="color:${r.inkOk?'inherit':colOf('ng')}">${esc(r.ink)}</span>`:''}`;}
+  else if(d.role==='survey'){c=t.col;txt=`<b>測定 ${esc(fmt(t.z))}mm</b>　設計 FL${t.design>0?'+':t.design<0?'−':'±'}${esc(fmt(Math.abs(t.design)))} との差 <b>${esc(t.raw)}mm</b><br><span style="color:var(--ink3)">${esc(S.survey.origin||'')}から X ${esc(fmt(t.sx))}・Y ${esc(fmt(t.sy))} mm</span>`;}
   else if(d.role==='master'){c=MASTER_TINT;txt=`<b>${esc(t.raw)}</b>　照合図面で一致 ${t.used||0}回${t.suspect?`・他${t.suspect.n}枚は ${esc(fmt(t.suspect.v))}`:''}${t.chain?'・'+esc(chainText(t.chain)):''}`;}
   else{c=t.status==='ok'?d.color:colOf(t.status);txt=`<b>${esc(t.raw)}</b>　${ST_LABEL[t.status]}<br>${esc(issueText(t))}<br><span style="color:var(--ink3)">${esc(short(d.name))} p.${t.page}・寸法の当たり ${t.dim?esc(t.dim.type):'判別できず'}・${esc(d.layer||'仕上')}基準</span>`;}
   S.tipCtx={d,t};
@@ -1608,6 +1614,7 @@ function applyShow(){
   for(const k in T3.parts)T3.parts[k].visible=!!sh[k];
   const m=S.d3.model;if(m&&!m.err)T3.clip.constant=m.base+m.height*S.d3.clip/100+1;
   if(T3.docPlanes)for(const id in T3.docPlanes)T3.docPlanes[id].forEach(o=>o.visible=!S.d3.hide[id]);
+  if(T3.floorFill)T3.floorFill.visible=!(S.survey&&sh.survey&&T3.parts.survey&&T3.parts.survey.children.length);
   if(T3.det)T3.det.forEach(o=>{o.visible=!!sh[o.userData.part]&&!(o.userData.doc!=null&&S.d3.hide[o.userData.doc]);});
 }
 async function build3D(){
@@ -1619,7 +1626,7 @@ async function build3D(){
   const k=m.k,b=m.base,h=m.height,W=p=>new THREE.Vector3(p[0]*k,b,-p[1]*k);T3.parts={};
   // 壁：完成図の太線を階高まで立ち上げる
   const wallG=new THREE.Group();
-  const mat=new THREE.MeshStandardMaterial({color:0xe7ebf0,roughness:0.9,metalness:0,transparent:true,opacity:0.9,clippingPlanes:[T3.clip],side:THREE.DoubleSide});
+  const mat=new THREE.MeshStandardMaterial({color:0xe7ebf0,roughness:0.9,metalness:0,transparent:true,opacity:0.6,clippingPlanes:[T3.clip],side:THREE.DoubleSide});
   const im=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),mat,Math.max(1,m.walls.length)),o=new THREE.Object3D(),edge=[];
   m.walls.forEach((s,i)=>{const A=W(s.a),Bv=W(s.b),len=A.distanceTo(Bv),th=Math.max(s.fill?40:s.w*k,40);
     o.position.set((A.x+Bv.x)/2,b+h/2,(A.z+Bv.z)/2);o.rotation.set(0,-Math.atan2(Bv.z-A.z,Bv.x-A.x),0);o.scale.set(len,h,th);o.updateMatrix();im.setMatrixAt(i,o.matrix);
@@ -1628,7 +1635,7 @@ async function build3D(){
   const eg=new THREE.BufferGeometry();eg.setAttribute('position',new THREE.Float32BufferAttribute(edge,3));
   wallG.add(new THREE.LineSegments(eg,new THREE.LineBasicMaterial({color:0x5b6472,clippingPlanes:[T3.clip]})));sc.add(wallG);T3.parts.wall=wallG;
   // 床：完成図の平面図をそのまま床に敷く
-  const lift=(m.fl?Math.max(0,...m.fl.uniq):0)+3,fl=await pagePlane(S.master,m.pno,m.P,p=>[p[0]*k,b+lift,-p[1]*k],MASTER_TINT,0.85);fl.renderOrder=0;sc.add(fl);T3.parts.floor=fl;T3.parts.steps=addFloor(sc,m);await addAllDetails(sc,m);
+  const lift=(m.fl?Math.max(0,...m.fl.uniq):0)+3,fl=await pagePlane(S.master,m.pno,m.P,p=>[p[0]*k,b+lift,-p[1]*k],MASTER_TINT,0.85);fl.renderOrder=4;fl.material.polygonOffset=true;fl.material.polygonOffsetFactor=-2;fl.material.polygonOffsetUnits=-2;sc.add(fl);T3.parts.floor=fl;T3.parts.steps=addFloor(sc,m);await addAllDetails(sc,m);
   // 通り芯
   const gg=new THREE.Group(),gp=[];m.grid.forEach(s=>{const A=W(s.a),Bv=W(s.b);gp.push(A.x,b+8,A.z,Bv.x,b+8,Bv.z);});
   if(gp.length){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(gp,3));gg.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x0d7a6f,transparent:true,opacity:0.6})));}
@@ -1649,7 +1656,7 @@ async function build3D(){
     const f=place3D(pg,m.P);if(!f)continue;const mesh=await pagePlane(S.master,i+1,pg,p=>{const w=f.toW(p);return[w[0]*k,b+w[1]*k,w[2]*k];},MASTER_TINT,0.7);mesh.renderOrder=1;evg.add(mesh);}
   sc.add(evg);T3.parts.elev=evg;
   // 照合図面の数値（ピン）
-  const r=collectPins(m),sv=surveyPins(m);S.d3.pins=r.pins.concat(sv);S.d3.no=r.no;T3.parts.survey=addSurveySurface(sc,m,sv);T3.docPlanes={};
+  const r=collectPins(m),sv=surveyPins(m);S.d3.pins=r.pins.concat(sv);loadMeas();S.d3.pins=S.d3.pins.concat(measPins(m));S.d3.no=r.no;T3.parts.survey=addSurveySurface(sc,m,sv);T3.docPlanes={};
   for(const q of r.planes){const mesh=await pagePlane(q.d,q.pno,q.pg,q.toW,q.d.color,0.75);mesh.renderOrder=2;sc.add(mesh);(T3.docPlanes[q.d.id]||(T3.docPlanes[q.d.id]=[])).push(mesh);}
   T3.pinGroup=new THREE.Group();sc.add(T3.pinGroup);updatePins();
   T3.sel=new THREE.Mesh(new THREE.RingGeometry(size*0.012,size*0.017,32),new THREE.MeshBasicMaterial({color:0x111111,depthTest:false,side:THREE.DoubleSide}));T3.sel.renderOrder=7;T3.sel.visible=false;sc.add(T3.sel);
@@ -1660,7 +1667,10 @@ async function build3D(){
 function size3D(){const h=$('#v3');if(!T3.renderer||!h.clientWidth)return;T3.renderer.setSize(h.clientWidth,h.clientHeight);T3.camera.aspect=h.clientWidth/h.clientHeight;T3.camera.updateProjectionMatrix();render3D();}
 const VIEWS3={iso:[-0.55,0.75,1],top:[0,1,0.001],S:[0,0.18,1],N:[0,0.18,-1],E:[1,0.18,0],W:[-1,0.18,0]};
 function setView(v){
-  if(!T3.box)return;S.d3.view=v;const sz=T3.box.getSize(new THREE.Vector3()),ctr=T3.box.getCenter(new THREE.Vector3()),r=Math.max(sz.x,sz.y,sz.z);
+  if(!T3.box)return;
+  // 真上から見るときは、平面図と同じく床から約1,100mmで切断する
+  if(v==='top'&&S.d3.clip===100){S.d3.clip=40;applyShow();if(S.tab==='ly')renderLayers3D();}
+  else if(v!=='top'&&S.d3.view==='top'&&S.d3.clip===40){S.d3.clip=100;applyShow();if(S.tab==='ly')renderLayers3D();}S.d3.view=v;const sz=T3.box.getSize(new THREE.Vector3()),ctr=T3.box.getCenter(new THREE.Vector3()),r=Math.max(sz.x,sz.y,sz.z);
   T3.camera.position.copy(ctr).add(new THREE.Vector3(...VIEWS3[v]).normalize().multiplyScalar(r*1.5));T3.camera.near=r/500;T3.camera.far=r*30;T3.camera.updateProjectionMatrix();
   T3.controls.target.copy(ctr);T3.controls.update();document.querySelectorAll('#views [data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===v));render3D();
 }
@@ -1730,7 +1740,7 @@ function addFloor(sc,m){
       const h=b+F.lv[o],c=levelColor(F,F.lv[o]),x0=X(x),x1=X(e+1),z0=Z(y),z1=Z(y+1);
       pos.push(x0,h,z0,x1,h,z0,x1,h,z1,x0,h,z0,x1,h,z1,x0,h,z1);for(let i=0;i<6;i++)col.push(c.r,c.g,c.b);x=e+1;}}
   const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));gg.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
-  g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.55,polygonOffset:true,polygonOffsetFactor:1})));
+  const fill=new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.55,depthWrite:false,polygonOffset:true,polygonOffsetFactor:2,polygonOffsetUnits:2}));fill.renderOrder=1;g.add(fill);T3.floorFill=fill;
   // 段差の境目：濃い線と、立ち上がり面と、「段差◯mm」
   const size=Math.max(F.wx1-F.wx0,F.wy1-F.wy0)*F.cs*k;
   for(const s of F.steps){
@@ -1792,7 +1802,7 @@ function addSurveySurface(sc,m,pins){
   for(let j=0;j<N;j++)for(let i=0;i<N;i++){const a=at(i,j),b=at(i+1,j),c=at(i+1,j+1),d=at(i,j+1);if(!(a.ok&&b.ok&&c.ok&&d.ok))continue;
     for(const v of[a,b,c,a,c,d]){pos.push(v.x,v.h+1,v.z);const cl=devColor(v.dev,tol);col.push(cl.r,cl.g,cl.b);}}
   const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));gg.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
-  g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.8})));
+  const sm=new THREE.Mesh(gg,new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,transparent:true,opacity:0.8,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));sm.renderOrder=3;g.add(sm);
   sc.add(g);return g;
 }
 async function readSurvey(f){
@@ -1918,7 +1928,7 @@ function buildDetails(P,segs,walls,thr,bb,k){
 }
 /* 立体にする */
 async function addAllDetails(sc,m){
-  T3.det=[];const k=m.k,b=m.base,F=m.fl,size=Math.max(m.bb.x1-m.bb.x0,m.bb.y1-m.bb.y0)*k,cnt={};
+  T3.det=[];m.colsAll=[];const k=m.k,b=m.base,F=m.fl,size=Math.max(m.bb.x1-m.bb.x0,m.bb.y1-m.bb.y0)*k,cnt={};
   const reg=(o,part,doc)=>{o.userData.part=part;o.userData.doc=doc==null?null:doc;T3.det.push(o);sc.add(o);cnt[part]=(cnt[part]||0)+(doc==null?1:0);return o;};
   const fl=p=>b+(levelAt(F,p)||0);
   const W=p=>[p[0]*k,-p[1]*k];
@@ -1939,7 +1949,7 @@ async function addAllDetails(sc,m){
         boxIn(g,M,c[0],y0+H-t/2,c[1],L,t,D,rot);boxIn(g,M,c[0],y0+40,c[1],L,80,D,rot,M.dark);for(let y=480;y<H-200;y+=400)boxIn(g,M,c[0],y0+y,c[1],L-2*t,t,D-20,rot);}
       const sp=labelSprite(`${f.label||'造作'} H${fmt(H)}`,col||'#7a5a36',size*0.017);sp.position.set(c[0],y0+H+size*0.02,c[1]);g.add(sp);reg(g,'furn',doc);}
     // 柱（床から上階まで）
-    for(const cl of it.cols){const g=new THREE.Group(),{c,L,D,rot}=rectGeom(cl.pts);boxIn(g,MS,c[0],b+m.height/2,c[1],L,m.height,D,rot);
+    for(const cl of it.cols){(m.colsAll||(m.colsAll=[])).push({pts:cl.pts,label:cl.label,doc});const g=new THREE.Group(),{c,L,D,rot}=rectGeom(cl.pts);boxIn(g,MS,c[0],b+m.height/2,c[1],L,m.height,D,rot);
       const sp=labelSprite(cl.label,col||'#4b5563',size*0.015);sp.position.set(c[0],top+size*0.015,c[1]);g.add(sp);reg(g,'col',doc);}
     // 梁（上階の床下に、せいの分だけ下げる）
     for(const bm of it.beams){const g=new THREE.Group(),A=W(bm.a),B2=W(bm.b),L=Math.hypot(B2[0]-A[0],B2[1]-A[1]),rot=-Math.atan2(B2[1]-A[1],B2[0]-A[0]);
@@ -1959,10 +1969,10 @@ async function addAllDetails(sc,m){
     for(let y=R.wy0;y<=R.wy1;y++){let x=R.wx0;while(x<=R.wx1){const o=R.own[y*Wc+x];if(o<0){x++;continue;}let e=x;while(e+1<=R.wx1&&R.own[y*Wc+e+1]>=0&&R.lv[R.own[y*Wc+e+1]]===R.lv[o])e++;
       const h=fl([(R.bb.x0+(x+0.5)*R.cs),(R.bb.y0+(y+0.5)*R.cs)])+R.lv[o],x0=X(x),x1=X(e+1),z0=Z(y),z1=Z(y+1);pos.push(x0,h,z0,x1,h,z0,x1,h,z1,x0,h,z0,x1,h,z1,x0,h,z1);x=e+1;}}
     const gg=new THREE.BufferGeometry();gg.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-    g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({color:col||0xf1f3f6,transparent:true,opacity:col?0.28:0.42,side:THREE.DoubleSide,depthWrite:false,clippingPlanes:[T3.clip]})));
+    g.add(new THREE.Mesh(gg,new THREE.MeshBasicMaterial({color:col||0xf1f3f6,transparent:true,opacity:col?0.08:0.14,side:THREE.DoubleSide,depthWrite:false,clippingPlanes:[T3.clip]})));
     for(const st of R.steps){const lp=[],hi=Math.max(R.lv[st.a],R.lv[st.b]);for(const[x,y,dx,dy]of st.edges){if(dx)lp.push(X(x+1),b+hi,Z(y),X(x+1),b+hi,Z(y+1));else lp.push(X(x),b+hi,Z(y+1),X(x+1),b+hi,Z(y+1));}
       const lg=new THREE.BufferGeometry();lg.setAttribute('position',new THREE.Float32BufferAttribute(lp,3));g.add(new THREE.LineSegments(lg,new THREE.LineBasicMaterial({color:col||0x8a94a6})));}
-    R.seeds.forEach(s=>{const sp=labelSprite(`CH${fmt(s.value)}`,col||'#6b7280',size*0.016);const w=W(s.c);sp.position.set(w[0],fl(s.c)+s.value-size*0.012,w[1]);g.add(sp);});
+    const li=doc==null?0:1+S.targets.findIndex(x=>x.id===doc);R.seeds.forEach(s=>{const sp=labelSprite(`CH${fmt(s.value)}`,col||'#6b7280',size*0.016);const w=W(s.c);sp.position.set(w[0]+li*size*0.012,fl(s.c)+s.value-size*0.012-li*size*0.022,w[1]);g.add(sp);});
     reg(g,'ceil',doc);};
   addCeil(m.det.ceil,null,null);
   // 巾木・廻り縁（壁の両面）
@@ -2026,6 +2036,7 @@ function renderLayers3D(){
   for(const d of S.targets){const a=per.get(d),on=docVisible(d.id),wh=[...new Set(d.pages.map(pg=>pg.where3).filter(Boolean))].join('・');
     h+=`<li class="ly${on?'':' off'}">${eye(on,`data-pd="${d.id}"`,short(d.name))}<span class="k" style="background:${d.color}"></span><span class="nm" title="${esc(d.name)}">${esc(short(d.name))}</span>${a&&a.ng?`<span class="cnt" style="background:${colOf('ng')}">${a.ng}</span>`:a?`<span class="okc">${svg('check')}</span>`:'<span></span>'}<span class="why">${a?esc(wh)+'・数値'+a.n:'3Dに置けない図面'}</span></li>`;}
   if(S.survey){const on=docVisible('survey');h+=`<li class="ly${on?'':' off'}">${eye(on,'data-pd="survey"','測定データ')}<span class="k" style="background:#2f9e5b"></span><span class="nm">${esc(S.survey.name)}</span><span></span><span class="why">測定点</span></li>`;}
+  if(S.meas.items&&S.meas.items.length){const on=docVisible('meas'),n=Object.values(S.meas.res||{}).filter(r=>r.dev!=null).length;h+=`<li class="ly${on?'':' off'}">${eye(on,'data-pd="meas"','実測')}<span class="k" style="background:#0d7a6f"></span><span class="nm">実測（レーザー距離計）</span><span></span><span class="why">${n}/${S.meas.items.length}か所</span></li>`;}
   $('#pLy').innerHTML=h+'</ul>';
 }
 
@@ -2063,7 +2074,7 @@ $('#model').addEventListener('input',e=>{if(e.target.id!=='clip')return;S.d3.cli
 $('#pLy').addEventListener('click',e=>{
   if(S.mode!=='3d')return;const s3=e.target.closest('[data-sh]'),d=e.target.closest('[data-pd]'),mm=e.target.closest('[data-pm]');
   if(s3)S.d3.show[s3.dataset.sh]=!S.d3.show[s3.dataset.sh];
-  else if(d){const id=d.dataset.pd==='survey'?'survey':+d.dataset.pd;setDocVisible(id,!docVisible(id));updatePins();renderToolbar();renderPane();}
+  else if(d){const id=/^\d+$/.test(d.dataset.pd)?+d.dataset.pd:d.dataset.pd;setDocVisible(id,!docVisible(id));updatePins();renderToolbar();renderPane();}
   else if(mm)setMasterVisible(!(S.d3.show.floor||S.d3.show.elev));else return;
   applyShow();renderLayers3D();render3D();
 });
@@ -2072,7 +2083,7 @@ $('#views').addEventListener('click',e=>{const b=e.target.closest('[data-view]')
 function renderPane3D(){
   const items=[];
   for(const p of S.d3.pins){if(S.d3.hide[p.d.id])continue;const s=es3(p.t);if(s==='ok'||s==='fin'||!S.filter.has(s))continue;
-    items.push({t:p.t,doc:p.d,k:s,...(p.d===SURVEY?{d:`設計 FL${p.t.design>0?'+':p.t.design<0?'−':'±'}${fmt(Math.abs(p.t.design))} との差(mm)`,df:'',b:'測定'}:p.t.h3==='ng'?{d:'モデルの階高にない高さ',df:'',b:'3D'}:shortIssue(p.t))});}
+    items.push({t:p.t,doc:p.d,k:s,...(p.d===MEAS?{d:p.t.it.label+(p.t.r.inkOk===false?'・ふところ不足':''),df:'',b:'実測'}:p.d===SURVEY?{d:`設計 FL${p.t.design>0?'+':p.t.design<0?'−':'±'}${fmt(Math.abs(p.t.design))} との差(mm)`,df:'',b:'測定'}:p.t.h3==='ng'?{d:'モデルの階高にない高さ',df:'',b:'3D'}:shortIssue(p.t))});}
   S.issueList=items;let html='',cur=null;
   for(const it of items){
     if(it.doc!==cur){if(cur)html+='</ul>';cur=it.doc;html+=`<div class="grp"><span class="k" style="background:${cur.color}"></span><span>${esc(short(cur.name))}</span><span class="n">${items.filter(x=>x.doc===cur).length}</span></div><ul class="iss">`;}
@@ -2150,6 +2161,127 @@ function reapplyEdits(keep){
     t.edit=k.edit;if(k.edit.type==='del'){pg.nums=pg.nums.filter(x=>x!==t);(pg.deleted||(pg.deleted=[])).push(t);}else{t.value=k.edit.to.value;t.raw=k.edit.to.raw;}}
   for(const d of[S.master,...S.targets])for(const pg of d.pages){pg.nums.forEach(t=>{delete t.chain;delete t.chainPart;});chainCheck(pg);}
 }
+
+/* 実測：レーザー距離計の値で実際の躯体と設計を照らし合わせ、墨の位置と原因を出す */
+const MEAS={id:'meas',name:'実測',color:'#0d7a6f',role:'meas'};
+S.meas={vals:{},nige:1000};
+const measKey=()=>'dc.meas.'+(S.master?S.master.name:'');
+function loadMeas(){let o=null;try{o=JSON.parse(localStorage.getItem(measKey())||'null');}catch(e){}if(o){S.meas.vals=o.vals||{};S.meas.nige=o.nige||1000;}else S.meas.vals={};S.meas.seed=!o&&S.master&&S.master.sample;}
+function saveMeas(){try{localStorage.setItem(measKey(),JSON.stringify({vals:S.meas.vals,nige:S.meas.nige}));}catch(e){}}
+function gridLines(P){
+  const by=new Map();P.labels.filter(l=>isGrid(l.t)).forEach(l=>{const k=l.t.replace(/\d+$/,'');(by.get(k)||by.set(k,[]).get(k)).push(l);});
+  const out=[];for(const[,ls]of by){if(ls.length<2)continue;const rx=Math.max(...ls.map(l=>l.c[0]))-Math.min(...ls.map(l=>l.c[0])),ry=Math.max(...ls.map(l=>l.c[1]))-Math.min(...ls.map(l=>l.c[1])),vert=rx>=ry;
+    const m=new Map();ls.forEach(l=>{(m.get(l.t)||m.set(l.t,[]).get(l.t)).push(vert?l.c[0]:l.c[1]);});
+    for(const[n,v]of m)out.push({name:n,vert,pos:v.reduce((a,b)=>a+b,0)/v.length});}
+  return out;
+}
+/* 図面から仕上げの構成（ふところ）を読む。読めなければ設定値 */
+function buildUp(m){
+  const tx=[S.master,...S.targets].flatMap(d=>d.pages.flatMap(p=>p.texts.map(x=>x.s))).join(' ');
+  const g=(re)=>{const r=re.exec(tx);return r?parseFloat(r[1]):null;};
+  const u=g(/(?:ウレタン|断熱)[^0-9]{0,12}(?:t\s*=?\s*)?(\d{2,3})/i),l=g(/(?:LGS|軽鉄|軽量鉄骨|スタッド|胴縁)[^0-9]{0,8}(\d{2,3})/i),b=g(/(?:PB|石膏ボード|ボード)[^0-9]{0,8}(\d{1,2}(?:\.\d)?)/i);
+  const two=/(PB|ボード)[^\n]{0,12}(2枚|二重|×2|x2)/i.test(tx);
+  const fins=S.targets.flatMap(d=>d.pages.flatMap(p=>p.nums)).filter(t=>t.status==='fin'&&t.ref).map(t=>{const n=t.dim&&t.dim.type==='芯面'?1:2;return Math.abs(Math.abs(t.value)-Math.abs(t.ref.value))/n;}).sort((a,b)=>a-b);
+  const cfg=getCfg(),bu=u??+$('#bU').value,bl=l??+$('#bL').value,bb=(b??+$('#bB').value)*(two&&b?2:1),bo=+$('#bO').value;
+  const fromDims=fins.length?fins[Math.floor(fins.length/2)]:null;
+  return{u:bu,l:bl,b:bb,o:bo,T:fromDims??(bu+bl+bb+bo),src:fromDims!=null?`図面の寸法（躯体と仕上げの差）から ${fmt(fromDims)}mm`:(u||l||b)?`図面の書き込みから（${[u&&'断熱'+u,l&&'下地'+l,b&&'ボード'+b+(two?'×2':'')].filter(Boolean).join('・')}）`:'設定の値',umin:+($('#bUmin').value||bu),tol:cfg.mtol};
+}
+/* 測る所のリスト：柱の各面、壁（完成図）の面と、最寄りの通り芯からの設計寸法 */
+function measItems(m){
+  const k=m.k,G=gridLines(m.P),items=[];
+  const near=(vert,pos)=>G.filter(g=>g.vert===vert).sort((a,b)=>Math.abs(a.pos-pos)-Math.abs(b.pos-pos))[0];
+  const nameAt=c=>{const a=near(true,c[0]),b=near(false,c[1]);return[a&&a.name,b&&b.name].filter(Boolean).join('・');};
+  const side=(vert,pos,dir)=>{const gs=G.filter(g=>g.vert===vert&&(g.pos-pos)*dir>0).sort((a,b)=>Math.abs(a.pos-pos)-Math.abs(b.pos-pos));return gs[0]?`${gs[0].name}側`:'外側';};
+  (m.colsAll||[]).forEach((cl,ci)=>{const c=[(cl.pts[0][0]+cl.pts[2][0])/2,(cl.pts[0][1]+cl.pts[2][1])/2];
+    for(let i=0;i<4;i++){const a=cl.pts[i],b=cl.pts[(i+1)%4],mid=[(a[0]+b[0])/2,(a[1]+b[1])/2],vert=Math.abs(a[0]-b[0])<Math.abs(a[1]-b[1]);
+      const pos=vert?mid[0]:mid[1],g=near(vert,pos);if(!g)continue;const nrm=Math.sign(vert?mid[0]-c[0]:mid[1]-c[1])||1;
+      items.push({id:`C${ci+1}-${i+1}`,kind:'柱',layer:'躯体',label:`${cl.label.split(' ')[0]}（${nameAt(c)}）${side(vert,pos,nrm)}の面`,grid:g.name,vert,design:Math.round((pos-g.pos)*k),nrm,at:mid,doc:cl.doc});}});
+  m.walls.forEach((s,wi)=>{const vert=Math.abs(s.a[0]-s.b[0])<Math.abs(s.a[1]-s.b[1]),mid=[(s.a[0]+s.b[0])/2,(s.a[1]+s.b[1])/2],pos=vert?mid[0]:mid[1],g=near(vert,pos);if(!g||dist(s.a,s.b)*k<600)return;
+    items.push({id:`W${wi+1}`,kind:'壁',layer:'仕上',label:`壁（${nameAt(mid)}付近・${g.name}通りに平行）`,grid:g.name,vert,design:Math.round((pos-g.pos)*k),nrm:0,at:mid});});
+  return items;
+}
+/* 1か所の判定：差・墨の位置 */
+function measJudge(it,v,B){
+  const ref=v.ref||'nige',off=ref==='grid'?0:(v.off??S.meas.nige),sg=Math.sign(it.design)||1,expect=Math.abs(it.design-sg*off);
+  if(v.val==null||v.val==='')return{expect,ref,off};
+  const fromGrid=sg*off+Math.sign(it.design-sg*off||1)*Number(v.val),dev=fromGrid-it.design,ok=Math.abs(dev)<=B.tol;
+  const r={expect,ref,off,fromGrid,dev,ok};
+  if(it.kind==='柱'&&it.nrm){
+    // 躯体面が部屋側へ出た量（＋なら出っ張り）。ふところで吸収できるかを見る
+    const into=dev*it.nrm*Math.sign(it.vert?1:1),slack=B.o+Math.max(0,B.u-B.umin),need=into-slack;
+    const finDesign=it.design+it.nrm*B.T;
+    if(need<=B.tol){r.ink=`仕上げ墨は${it.grid}から ${fmt(Math.abs(Math.round(finDesign)))}mm（設計どおり）`;r.inkOk=true;}
+    else{const shift=Math.round(need);r.ink=`ふところ不足 ${fmt(shift)}mm：墨を${fmt(shift)}mmずらす（仕上がり寸法 −${fmt(shift)}mm）か、躯体の斫り・断熱を薄くする対応が必要`;r.inkOk=false;}
+  }
+  return r;
+}
+/* 原因の推定：同じ通り芯に沿って同じだけずれていれば墨ずれ、柱の両面が同じ向きなら柱の位置ずれ、逆向きなら柱の寸法違い */
+function measCauses(items,res,B){
+  const out=[],done=items.filter(it=>res[it.id]&&res[it.id].dev!=null);
+  const byG=new Map();done.forEach(it=>{const k=it.grid+(it.vert?'|v':'|h');(byG.get(k)||byG.set(k,[]).get(k)).push(res[it.id].dev);});
+  for(const[k,ds]of byG){if(ds.length<3)continue;const mean=ds.reduce((a,b)=>a+b,0)/ds.length,sd=Math.sqrt(ds.reduce((a,b)=>a+(b-mean)**2,0)/ds.length);
+    if(Math.abs(mean)>B.tol&&sd<=Math.max(2,Math.abs(mean)*0.25))out.push(`${k.split('|')[0]}通りを基準にした${ds.length}か所が平均${mean>0?'+':''}${fmt(Math.round(mean))}mm同じ向きにずれています → ${k.split('|')[0]}通りの墨（親墨・逃げ墨）のずれの可能性`);}
+  const byC=new Map();done.filter(it=>it.kind==='柱').forEach(it=>{const k=it.id.split('-')[0]+(it.vert?'v':'h');(byC.get(k)||byC.set(k,[]).get(k)).push(it);});
+  for(const[,its]of byC){if(its.length<2)continue;const[a,b]=its,da=res[a.id].dev,db=res[b.id].dev,name=a.label.replace(/の面$/,'').replace(/[^（]*側$/,'');
+    if(Math.abs(da-db)<=B.tol&&Math.abs((da+db)/2)>B.tol)out.push(`${a.label.split('（')[0]}（${a.label.split('（')[1].split('）')[0]}）が${a.vert?'X方向':'Y方向'}に約${fmt(Math.round((da+db)/2))}mm位置ずれ → この柱を基準にした壁・開口も同じだけずれている可能性`);
+    else if(Math.abs(da*a.nrm+db*b.nrm)>B.tol*2)out.push(`${a.label.split('（')[0]}（${a.label.split('（')[1].split('）')[0]}）の${a.vert?'X方向':'Y方向'}の幅が設計より約${fmt(Math.round(da*a.nrm+db*b.nrm))}mm${da*a.nrm+db*b.nrm>0?'大きい':'小さい'}（型枠のはらみ・寸法違いの可能性）`);}
+  return out;
+}
+function measPins(m){
+  const B=buildUp(m);S.meas.B=B;S.meas.items=measItems(m);S.meas.res={};const pins=[];
+  if(S.meas.seed&&!Object.keys(S.meas.vals).length){S.meas.seed=false; // サンプル：柱3が+12mm位置ずれ、柱6が幅+8mm
+    S.meas.items.forEach(it=>{if(it.kind!=='柱')return;const ci=+it.id.slice(1).split('-')[0];if(ci>8)return;const dev=ci===3&&it.vert?12:ci===6&&!it.vert?it.nrm*4:0,sg=Math.sign(it.design)||1;
+      S.meas.vals[it.id]={val:Math.abs(it.design+dev-sg*S.meas.nige)};});}
+  for(const it of S.meas.items){const v=S.meas.vals[it.id]||{},r=measJudge(it,v,B);S.meas.res[it.id]=r;
+    if(r.dev==null)continue;const col=r.ok?'#16a34a':colOf('ng'),fl=m.base+(levelAt(m.fl,it.at)||0);
+    pins.push({d:MEAS,t:{raw:`${r.dev>0?'+':''}${fmt(r.dev)}`,status:r.ok&&r.inkOk!==false?'ok':'ng',page:'実',value:r.dev,col,c:it.at,it,r},p:[it.at[0]*m.k,fl+1000,-it.at[1]*m.k]});}
+  S.meas.causes=measCauses(S.meas.items,S.meas.res,B);
+  return pins;
+}
+function refreshMeasure(){
+  const m=S.d3.model;if(!m||m.err)return;
+  S.d3.pins=S.d3.pins.filter(p=>p.d!==MEAS).concat(measPins(m));updatePins();render3D();
+  if(S.tab==='ms')renderMeasure();else renderPane();
+}
+function renderMeasure(){
+  const el=$('#pMs'),m=S.d3.model;
+  if(!m||m.err){el.innerHTML='<div class="none-msg">3Dモデルを作ると、測る所のリストが出ます</div>';return;}
+  const B=S.meas.B||buildUp(m),its=S.meas.items||[],res=S.meas.res||{},done=its.filter(it=>res[it.id]&&res[it.id].dev!=null),ng=done.filter(it=>!res[it.id].ok||res[it.id].inkOk===false);
+  let h=`<div class="brief"><div class="t">実測と設計の照合</div>
+    <div class="m">測定 ${done.length}/${its.length}か所・許容外 <b style="color:${ng.length?colOf('ng'):'inherit'}">${ng.length}</b>か所（許容 ±${fmt(B.tol)}mm）</div>
+    <div class="m">ふところ（片側）${fmt(B.T)}mm：${esc(B.src)}</div>
+    <div class="eds"><label for="nige" style="font-size:12px">逃げ墨</label><input id="nige" class="edin" type="number" value="${S.meas.nige}" style="width:80px"><span style="font-size:12px">mm</span>
+      <button class="pb sm" id="msCsv">測定リスト（CSV）</button><label class="pb sm" for="msIn">実測CSVを読む<input id="msIn" type="file" accept=".csv,.txt,text/csv" hidden></label></div></div>`;
+  if(S.meas.causes&&S.meas.causes.length)h+=`<div class="nol" style="margin-top:8px"><b>ずれの原因の推定</b>${S.meas.causes.map(c=>`<div>・${esc(c)}</div>`).join('')}</div>`;
+  const groups=new Map();its.forEach(it=>{const g=it.kind==='柱'?it.label.split('（')[0]+'（'+it.label.split('（')[1].split('）')[0]+'）':'壁';(groups.get(g)||groups.set(g,[]).get(g)).push(it);});
+  for(const[g,list]of groups){h+=`<div class="grp"><span>${esc(g)}</span><span class="n">${list.length}</span></div><ul class="iss">`;
+    for(const it of list){const v=S.meas.vals[it.id]||{},r=res[it.id]||measJudge(it,v,B),c=r.dev==null?'var(--line)':(r.ok&&r.inkOk!==false)?'#16a34a':colOf('ng');
+      h+=`<li style="grid-template-columns:3px minmax(0,1fr) auto;cursor:default"><span class="bar" style="background:${c}"></span>
+        <span style="min-width:0"><span class="d" style="display:block;white-space:normal">${esc(it.kind==='柱'?it.label.split('）')[1]:it.label)}</span>
+        <span style="font-size:11px;color:var(--ink3)">設計：${r.ref==='grid'?it.grid+'通り':'逃げ墨'}から ${fmt(r.expect)}mm</span>
+        ${r.dev!=null?`<span style="display:block;font-size:12px;font-weight:600;color:${c}">差 ${r.dev>0?'+':''}${fmt(r.dev)}mm</span>`:''}
+        ${r.ink?`<span style="display:block;font-size:11px;color:${r.inkOk?'var(--ink2)':colOf('ng')}">${esc(r.ink)}</span>`:''}</span>
+        <span style="display:flex;flex-direction:column;gap:4px;align-items:flex-end"><select data-mref="${it.id}" style="font-size:11px;border:1px solid var(--line);border-radius:6px;background:var(--panel)"><option value="nige"${r.ref!=='grid'?' selected':''}>逃げ墨</option><option value="grid"${r.ref==='grid'?' selected':''}>通り芯</option></select>
+        <input class="edin" style="width:84px" type="number" inputmode="decimal" placeholder="実測mm" data-mv="${it.id}" value="${v.val??''}" aria-label="${esc(it.label)}の実測値"></span></li>`;}
+    h+='</ul>';}
+  if(!its.length)h+='<div class="none-msg">柱や壁を図面から拾えなかったため、測る所がありません</div>';
+  el.innerHTML=h;
+}
+$('#pMs').addEventListener('change',e=>{
+  const t=e.target;
+  if(t.dataset.mv){const v=S.meas.vals[t.dataset.mv]||(S.meas.vals[t.dataset.mv]={});v.val=t.value===''?null:parseFloat(t.value);saveMeas();refreshMeasure();}
+  else if(t.dataset.mref){const v=S.meas.vals[t.dataset.mref]||(S.meas.vals[t.dataset.mref]={});v.ref=t.value;saveMeas();refreshMeasure();}
+  else if(t.id==='nige'){S.meas.nige=parseFloat(t.value)||0;saveMeas();refreshMeasure();}
+  else if(t.id==='msIn'&&t.files[0]){const f=t.files[0];t.value='';f.text().then(tx=>{let n=0;
+    tx.split(/\r?\n/).forEach(l=>{const c=l.split(/[,\t;]/).map(x=>x.trim().replace(/^"|"$/g,''));const it=(S.meas.items||[]).find(x=>x.id===c[0]);if(!it)return;
+      const val=parseFloat(c[c.length-1]);if(!isFinite(val))return;const v=S.meas.vals[it.id]||(S.meas.vals[it.id]={});v.val=val;if(/通り芯/.test(l))v.ref='grid';n++;});
+    saveMeas();refreshMeasure();toast(n?`実測値 ${n}件を読み込みました`:'IDが一致する行がありません（測定リストCSVの形式で入力してください）');});}
+});
+$('#pMs').addEventListener('click',async e=>{
+  if(!e.target.closest('#msCsv'))return;const q=s=>`"${String(s??'').replace(/"/g,'""')}"`;
+  const rows=[['ID','場所','基準','設計（基準から）mm','実測mm'],...(S.meas.items||[]).map(it=>{const r=S.meas.res[it.id]||measJudge(it,S.meas.vals[it.id]||{},S.meas.B);return[it.id,it.label,r.ref==='grid'?it.grid+'通り芯':`逃げ墨${fmt(r.off)}`,r.expect,(S.meas.vals[it.id]||{}).val??''];})];
+  await save(`測定リスト_${stamp()}.csv`,'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv;charset=utf-8');
+});
 
 /* パネル（PC：表示切替／タブレット：引き出し／スマホ：下から出るシート） */
 const mqT=matchMedia('(max-width:1199px)'),mqM=matchMedia('(max-width:767px)'),B=document.body.classList;
@@ -2247,7 +2379,7 @@ window.addEventListener('pointerup',endPtr);window.addEventListener('pointercanc
 stg.addEventListener('click',e=>{if(dragged){dragged=false;e.stopPropagation();}},true);
 
 /* 設定の保存（この端末のブラウザだけに保存） */
-const PREF_IDS=['bU','bL','bB','bO','bTol','cFin','svTol','cNg','cWarn','cNone','tol','minDig','posR','excl','codes','ocrMode','ocrLang','ocrRot','ocrVerify','ocrConf'];
+const PREF_IDS=['bUmin','mTol','bU','bL','bB','bO','bTol','cFin','svTol','cNg','cWarn','cNone','tol','minDig','posR','excl','codes','ocrMode','ocrLang','ocrRot','ocrVerify','ocrConf'];
 const PREF_DEF={};PREF_IDS.forEach(id=>{const e=$('#'+id);PREF_DEF[id]=e.type==='checkbox'?e.checked:e.value;});
 function applyPrefs(p){PREF_IDS.forEach(id=>{if(p[id]===undefined)return;const e=$('#'+id);if(e.type==='checkbox')e.checked=!!p[id];else e.value=p[id];});}
 function savePrefs(){try{const p={};PREF_IDS.forEach(id=>{const e=$('#'+id);p[id]=e.type==='checkbox'?e.checked:e.value;});p.noL=B.contains('noL');p.noR=B.contains('noR');localStorage.setItem('dc.prefs',JSON.stringify(p));}catch(e){}}
