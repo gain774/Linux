@@ -79,6 +79,8 @@ body:not(.is3d) #tMs,body:not(.is3d) #model,body:not(.is3d) #views,body:not(.is3
 .lvchips{display:flex;flex-wrap:wrap;gap:4px}.lvchips span{font-size:11px;background:var(--panel);border-radius:6px;padding:2px 7px;font-weight:500}
 .clipbox{display:flex;align-items:center;gap:10px;padding:2px 16px 8px;font-size:12px;color:var(--ink2)}.clipbox input{flex:1;accent-color:var(--accent)}.clipbox span{min-width:34px;text-align:right}
 .none-msg .spin{color:var(--accent)}
+.melem{display:flex;flex-direction:column;gap:2px;padding:8px 16px 2px;font-size:12.5px}.melem span{color:var(--ink3);font-size:11px}
+details.mg>summary{list-style:none}details.mg>summary::-webkit-details-marker{display:none}details.mg>summary::before{content:'▸';color:var(--ink3);margin-right:2px}details.mg[open]>summary::before{content:'▾'}
 .eds{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}.pb.sm{height:28px;padding:0 10px;font-size:12px}.edin{width:120px;height:28px;border:1px solid var(--line);border-radius:7px;padding:0 8px;background:var(--sunken)}.edtag{font-size:11px;color:#d12a2a;font-weight:600;width:100%}
 .grad{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--ink2)}.grad i{flex:1;height:8px;border-radius:4px;background:linear-gradient(90deg,#2f6fd1,#2f9e5b 50%,#e3612f)}
 .v3{position:absolute;inset:0}.v3 canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
@@ -1129,7 +1131,7 @@ async function focusTok(d,t){
 function showTip(d,t){
   const e=$('#tip');if(!t){e.hidden=true;return;}
   let c,txt;
-  if(d.role==='meas'){c=t.col;const r=t.r;txt=`<b>${esc(t.it.label)}</b><br>設計：${esc(t.it.grid)}通りから ${esc(fmt(Math.abs(t.it.design)))}mm・実測との差 <b>${esc(t.raw)}mm</b>${r.ink?`<br><span style="color:${r.inkOk?'inherit':colOf('ng')}">${esc(r.ink)}</span>`:''}`;}
+  if(d.role==='meas'){c=t.col;const r=t.r;txt=`<b>${esc(t.it.elem)}</b><br>${esc(t.it.label)}：${esc(r.from)}　設計 ${esc(fmt(r.expect))}mm・差 <b>${esc(t.raw)}mm</b>${r.ink?`<br><span style="color:${r.inkOk?'inherit':colOf('ng')}">${esc(r.ink)}</span>`:''}`;}
   else if(d.role==='survey'){c=t.col;txt=`<b>測定 ${esc(fmt(t.z))}mm</b>　設計 FL${t.design>0?'+':t.design<0?'−':'±'}${esc(fmt(Math.abs(t.design)))} との差 <b>${esc(t.raw)}mm</b><br><span style="color:var(--ink3)">${esc(S.survey.origin||'')}から X ${esc(fmt(t.sx))}・Y ${esc(fmt(t.sy))} mm</span>`;}
   else if(d.role==='master'){c=MASTER_TINT;txt=`<b>${esc(t.raw)}</b>　照合図面で一致 ${t.used||0}回${t.suspect?`・他${t.suspect.n}枚は ${esc(fmt(t.suspect.v))}`:''}${t.chain?'・'+esc(chainText(t.chain)):''}`;}
   else{c=t.status==='ok'?d.color:colOf(t.status);txt=`<b>${esc(t.raw)}</b>　${ST_LABEL[t.status]}<br>${esc(issueText(t))}<br><span style="color:var(--ink3)">${esc(short(d.name))} p.${t.page}・寸法の当たり ${t.dim?esc(t.dim.type):'判別できず'}・${esc(d.layer||'仕上')}基準</span>`;}
@@ -2083,7 +2085,7 @@ $('#views').addEventListener('click',e=>{const b=e.target.closest('[data-view]')
 function renderPane3D(){
   const items=[];
   for(const p of S.d3.pins){if(S.d3.hide[p.d.id])continue;const s=es3(p.t);if(s==='ok'||s==='fin'||!S.filter.has(s))continue;
-    items.push({t:p.t,doc:p.d,k:s,...(p.d===MEAS?{d:p.t.it.label+(p.t.r.inkOk===false?'・ふところ不足':''),df:'',b:'実測'}:p.d===SURVEY?{d:`設計 FL${p.t.design>0?'+':p.t.design<0?'−':'±'}${fmt(Math.abs(p.t.design))} との差(mm)`,df:'',b:'測定'}:p.t.h3==='ng'?{d:'モデルの階高にない高さ',df:'',b:'3D'}:shortIssue(p.t))});}
+    items.push({t:p.t,doc:p.d,k:s,...(p.d===MEAS?{d:p.t.it.elem+' '+p.t.it.label+(p.t.r.inkOk===false?'・ふところ不足':''),df:'',b:'実測'}:p.d===SURVEY?{d:`設計 FL${p.t.design>0?'+':p.t.design<0?'−':'±'}${fmt(Math.abs(p.t.design))} との差(mm)`,df:'',b:'測定'}:p.t.h3==='ng'?{d:'モデルの階高にない高さ',df:'',b:'3D'}:shortIssue(p.t))});}
   S.issueList=items;let html='',cur=null;
   for(const it of items){
     if(it.doc!==cur){if(cur)html+='</ul>';cur=it.doc;html+=`<div class="grp"><span class="k" style="background:${cur.color}"></span><span>${esc(short(cur.name))}</span><span class="n">${items.filter(x=>x.doc===cur).length}</span></div><ul class="iss">`;}
@@ -2166,8 +2168,8 @@ function reapplyEdits(keep){
 const MEAS={id:'meas',name:'実測',color:'#0d7a6f',role:'meas'};
 S.meas={vals:{},nige:1000};
 const measKey=()=>'dc.meas.'+(S.master?S.master.name:'');
-function loadMeas(){let o=null;try{o=JSON.parse(localStorage.getItem(measKey())||'null');}catch(e){}if(o){S.meas.vals=o.vals||{};S.meas.nige=o.nige||1000;}else S.meas.vals={};S.meas.seed=!o&&S.master&&S.master.sample;}
-function saveMeas(){try{localStorage.setItem(measKey(),JSON.stringify({vals:S.meas.vals,nige:S.meas.nige}));}catch(e){}}
+function loadMeas(){let o=null;try{o=JSON.parse(localStorage.getItem(measKey())||'null');}catch(e){}if(o){S.meas.vals=o.vals||{};S.meas.nige=o.nige||1000;S.meas.riku=o.riku??1000;}else S.meas.vals={};S.meas.seed=!o&&S.master&&S.master.sample;}
+function saveMeas(){try{localStorage.setItem(measKey(),JSON.stringify({vals:S.meas.vals,nige:S.meas.nige,riku:S.meas.riku}));}catch(e){}}
 function gridLines(P){
   const by=new Map();P.labels.filter(l=>isGrid(l.t)).forEach(l=>{const k=l.t.replace(/\d+$/,'');(by.get(k)||by.set(k,[]).get(k)).push(l);});
   const out=[];for(const[,ls]of by){if(ls.length<2)continue;const rx=Math.max(...ls.map(l=>l.c[0]))-Math.min(...ls.map(l=>l.c[0])),ry=Math.max(...ls.map(l=>l.c[1]))-Math.min(...ls.map(l=>l.c[1])),vert=rx>=ry;
@@ -2187,54 +2189,108 @@ function buildUp(m){
   return{u:bu,l:bl,b:bb,o:bo,T:fromDims??(bu+bl+bb+bo),src:fromDims!=null?`図面の寸法（躯体と仕上げの差）から ${fmt(fromDims)}mm`:(u||l||b)?`図面の書き込みから（${[u&&'断熱'+u,l&&'下地'+l,b&&'ボード'+b+(two?'×2':'')].filter(Boolean).join('・')}）`:'設定の値',umin:+($('#bUmin').value||bu),tol:cfg.mtol};
 }
 /* 測る所のリスト：柱の各面、壁（完成図）の面と、最寄りの通り芯からの設計寸法 */
+/* 測る所のリスト：部材ごとに「どの墨から、どこまで」を出す
+   水平は通り芯の親墨か逃げ墨から、高さは陸墨（FL+1000）から */
 function measItems(m){
-  const k=m.k,G=gridLines(m.P),items=[];
+  // 通り芯の位置は、記号の文字ではなく図面の通り芯の線（一点鎖線）に合わせる
+  const k=m.k,items=[],ext=gridExtent(m.P),G=gridLines(m.P).map(g=>{let best=null,bd=20;
+    for(const s of m.grid){const v=Math.abs(s.a[0]-s.b[0])<Math.abs(s.a[1]-s.b[1]);if(v!==g.vert)continue;const x=v?(s.a[0]+s.b[0])/2:(s.a[1]+s.b[1])/2,d=Math.abs(x-g.pos);if(d<bd){bd=d;best=x;}}
+    return best==null?g:{...g,pos:best,snapped:true};}),tolG=Math.max(2,200/k);
   const near=(vert,pos)=>G.filter(g=>g.vert===vert).sort((a,b)=>Math.abs(a.pos-pos)-Math.abs(b.pos-pos))[0];
-  const nameAt=c=>{const a=near(true,c[0]),b=near(false,c[1]);return[a&&a.name,b&&b.name].filter(Boolean).join('・');};
-  const side=(vert,pos,dir)=>{const gs=G.filter(g=>g.vert===vert&&(g.pos-pos)*dir>0).sort((a,b)=>Math.abs(a.pos-pos)-Math.abs(b.pos-pos));return gs[0]?`${gs[0].name}側`:'外側';};
-  (m.colsAll||[]).forEach((cl,ci)=>{const c=[(cl.pts[0][0]+cl.pts[2][0])/2,(cl.pts[0][1]+cl.pts[2][1])/2];
-    for(let i=0;i<4;i++){const a=cl.pts[i],b=cl.pts[(i+1)%4],mid=[(a[0]+b[0])/2,(a[1]+b[1])/2],vert=Math.abs(a[0]-b[0])<Math.abs(a[1]-b[1]);
-      const pos=vert?mid[0]:mid[1],g=near(vert,pos);if(!g)continue;const nrm=Math.sign(vert?mid[0]-c[0]:mid[1]-c[1])||1;
-      items.push({id:`C${ci+1}-${i+1}`,kind:'柱',layer:'躯体',label:`${cl.label.split(' ')[0]}（${nameAt(c)}）${side(vert,pos,nrm)}の面`,grid:g.name,vert,design:Math.round((pos-g.pos)*k),nrm,at:mid,doc:cl.doc});}});
-  m.walls.forEach((s,wi)=>{const vert=Math.abs(s.a[0]-s.b[0])<Math.abs(s.a[1]-s.b[1]),mid=[(s.a[0]+s.b[0])/2,(s.a[1]+s.b[1])/2],pos=vert?mid[0]:mid[1],g=near(vert,pos);if(!g||dist(s.a,s.b)*k<600)return;
-    items.push({id:`W${wi+1}`,kind:'壁',layer:'仕上',label:`壁（${nameAt(mid)}付近・${g.name}通りに平行）`,grid:g.name,vert,design:Math.round((pos-g.pos)*k),nrm:0,at:mid});});
+  const betw=(vert,pos)=>{const gs=G.filter(g=>g.vert===vert).sort((a,b)=>a.pos-b.pos),on=gs.find(g=>Math.abs(g.pos-pos)<=tolG);if(on)return`${on.name}通り`;
+    const lo=[...gs].reverse().find(g=>g.pos<pos),hi=gs.find(g=>g.pos>pos);return lo&&hi?`${lo.name}〜${hi.name}間`:(lo||hi||{name:''}).name+'付近';};
+  const where=p=>`${betw(true,p[0])}・${betw(false,p[1])}`;
+  const fl=p=>levelAt(m.fl,p)||0;
+  const g1=(o)=>{const g=near(o.vert,o.pos);if(!g)return null;items.push({...o,type:'grid',grid:g.name,design:Math.round((o.pos-g.pos)*k)});return g;};
+  const dir=(o)=>items.push({...o,type:'direct'});
+  // サッシ・ドア（建具）
+  (m.det.open||[]).forEach((o,i)=>{
+    const s=o.s,horiz=Math.abs(s.a[0]-s.b[0])>=Math.abs(s.a[1]-s.b[1]),glass=o.H<1800||o.H>=2300,sill=o.H>=1800?0:Math.max(0,2000-o.H);
+    const name=`${glass?'サッシ':'ドア'} W${fmt(o.W)}×H${fmt(o.H)}（${horiz?betw(true,o.c[0])+'・'+betw(false,o.c[1]):betw(false,o.c[1])+'・'+betw(true,o.c[0])}）`,ek=`O${i+1}`,base={group:'サッシ・建具',elem:name,ek,h:sill+o.H/2};
+    const hw=o.W/2/k,pL=horiz?[o.c[0]-hw,o.c[1]]:[o.c[0],o.c[1]-hw],pR=horiz?[o.c[0]+hw,o.c[1]]:[o.c[0],o.c[1]+hw];
+    g1({...base,id:`${ek}-L`,label:`${horiz?'左':'下'}の枠（内法の端）`,target:'枠の内法',vert:horiz,pos:horiz?pL[0]:pL[1],at:pL});
+    g1({...base,id:`${ek}-R`,label:`${horiz?'右':'上'}の枠（内法の端）`,target:'枠の内法',vert:horiz,pos:horiz?pR[0]:pR[1],at:pR});
+    g1({...base,id:`${ek}-F`,label:'枠の面（壁の出入り）',target:'枠の見付面',vert:!horiz,pos:horiz?o.c[1]:o.c[0],at:o.c});
+    dir({...base,id:`${ek}-W`,label:'内法幅',design:o.W,at:o.c});
+    dir({...base,id:`${ek}-H`,label:'内法高さ',design:o.H,at:o.c});
+    if(sill>0)dir({...base,id:`${ek}-S`,label:'床から枠の下端まで',design:sill,at:o.c,h:sill/2});
+    dir({...base,id:`${ek}-D`,label:'対角（直角の確認。左右の対角が同じ値になるか）',design:Math.round(Math.hypot(o.W,o.H)),at:o.c});
+  });
+  // 柱
+  (m.colsAll||[]).forEach((cl,ci)=>{const c=[(cl.pts[0][0]+cl.pts[2][0])/2,(cl.pts[0][1]+cl.pts[2][1])/2],nm=cl.label.split(' ')[0],ek=`C${ci+1}`;
+    const base={group:'柱',elem:`柱 ${nm}（${where(c)}）`,ek,kind:'柱',h:1000};let wv=null,wh=null;
+    for(let i=0;i<4;i++){const a=cl.pts[i],b=cl.pts[(i+1)%4],mid=[(a[0]+b[0])/2,(a[1]+b[1])/2],vert=Math.abs(a[0]-b[0])<Math.abs(a[1]-b[1]),pos=vert?mid[0]:mid[1];
+      const nrm=Math.sign(vert?mid[0]-c[0]:mid[1]-c[1])||1,side=vert?(nrm>0?'右':'左'):(nrm>0?'上':'下');
+      g1({...base,id:`${ek}-${i+1}`,label:`${side}の面（${vert?'左右':'上下'}方向）`,target:`柱の${side}の面`,vert,pos,nrm,at:mid});
+      if(vert)wv=dist(a,b)*k;else wh=dist(a,b)*k;}
+    dir({...base,id:`${ek}-X`,label:'左右方向の幅',design:Math.round(wh||0),at:c});dir({...base,id:`${ek}-Y`,label:'上下方向の幅',design:Math.round(wv||0),at:c});});
+  // 壁（両端と中央の3点で、通りに対する振れ・はらみを見る）
+  m.walls.forEach((s,wi)=>{const L=dist(s.a,s.b)*k;if(L<900)return;const vert=Math.abs(s.a[0]-s.b[0])<Math.abs(s.a[1]-s.b[1]),ek=`W${wi+1}`;
+    const mid=[(s.a[0]+s.b[0])/2,(s.a[1]+s.b[1])/2],g=near(vert,vert?mid[0]:mid[1]);if(!g)return;
+    const base={group:'壁',elem:`壁（${g.name}通りに平行・${vert?betw(false,mid[1]):betw(true,mid[0])}）`,ek,kind:'壁',h:1000};
+    const at=t=>[s.a[0]+(s.b[0]-s.a[0])*t,s.a[1]+(s.b[1]-s.a[1])*t],e=Math.min(0.45,300/L);
+    [['端部1（端から300）',e],['中央',0.5],['端部2（端から300）',1-e]].forEach(([lb,t],j)=>{const p=at(t);g1({...base,id:`${ek}-${j+1}`,label:lb,target:'壁の面',vert,pos:vert?p[0]:p[1],at:p});});});
+  // 階段
+  (m.det.stairs||[]).forEach((st,si)=>{const a=st.lines[0],z=st.lines[st.lines.length-1],c=[(a.a[0]+z.b[0])/2,(a.a[1]+z.b[1])/2],ek=`S${si+1}`;
+    const run=[z.a[0]-a.a[0],z.a[1]-a.a[1]],vert=Math.abs(run[0])>=Math.abs(run[1]),base={group:'階段',elem:`階段 ${st.n+1}段（${where(c)}）`,ek,h:0};
+    const m1=[(a.a[0]+a.b[0])/2,(a.a[1]+a.b[1])/2],m2=[(z.a[0]+z.b[0])/2,(z.a[1]+z.b[1])/2];
+    g1({...base,id:`${ek}-1`,label:'1段目の段鼻',target:'1段目の段鼻',vert,pos:vert?m1[0]:m1[1],at:m1});
+    g1({...base,id:`${ek}-2`,label:'最上段の段鼻',target:'最上段の段鼻',vert,pos:vert?m2[0]:m2[1],at:m2});
+    dir({...base,id:`${ek}-W`,label:'階段の幅',design:Math.round(dist(a.a,a.b)*k),at:c});
+    dir({...base,id:`${ek}-R`,label:'蹴上げ（1段分）',design:Math.round(m.height/(st.n+1)),at:c});
+    dir({...base,id:`${ek}-T`,label:'踏面（1段分）',design:Math.round(st.sp),at:c});});
+  // 造作家具
+  (m.det.furn||[]).forEach((f,fi)=>{const c=[(f.pts[0][0]+f.pts[2][0])/2,(f.pts[0][1]+f.pts[2][1])/2],xs=f.pts.map(p=>p[0]),ys=f.pts.map(p=>p[1]),ek=`F${fi+1}`;
+    const base={group:'造作家具',elem:`${f.label||'造作'} H${fmt(f.H)}（${where(c)}）`,ek,h:f.H/2};
+    g1({...base,id:`${ek}-X`,label:'左端の位置',target:'家具の左端',vert:true,pos:Math.min(...xs),at:[Math.min(...xs),c[1]]});
+    g1({...base,id:`${ek}-Y`,label:'下端（手前）の位置',target:'家具の下端',vert:false,pos:Math.min(...ys),at:[c[0],Math.min(...ys)]});
+    dir({...base,id:`${ek}-L`,label:'長さ',design:Math.round((Math.max(...xs)-Math.min(...xs))*k),at:c});
+    dir({...base,id:`${ek}-D`,label:'奥行き',design:Math.round((Math.max(...ys)-Math.min(...ys))*k),at:c});
+    dir({...base,id:`${ek}-H`,label:'高さ（床から天板まで）',design:f.H,at:c});});
+  // 床・天井の高さ（陸墨から）
+  (m.det.rooms||[]).forEach((r,ri)=>{const lv=fl(r.c);items.push({group:'床・天井の高さ',elem:`${r.t}`,ek:`R${ri+1}`,id:`R${ri+1}-F`,type:'lvF',label:`床（${r.t}の中央付近・設計 FL${lv>0?'+':lv<0?'−':'±'}${fmt(Math.abs(lv))}）`,design:lv,at:r.c,h:0});
+    const ch=(m.det.ceil||[]).filter(c=>dist(c.c,r.c)<(m.bb.x1-m.bb.x0)*0.25).sort((a,b)=>dist(a.c,r.c)-dist(b.c,r.c))[0];
+    if(ch)items.push({group:'床・天井の高さ',elem:`${r.t}`,ek:`R${ri+1}`,id:`R${ri+1}-C`,type:'lvC',label:`天井（設計 CH${fmt(ch.value)}）`,design:lv+ch.value,at:r.c,h:ch.value});});
   return items;
 }
-/* 1か所の判定：差・墨の位置 */
 function measJudge(it,v,B){
-  const ref=v.ref||'nige',off=ref==='grid'?0:(v.off??S.meas.nige),sg=Math.sign(it.design)||1,expect=Math.abs(it.design-sg*off);
-  if(v.val==null||v.val==='')return{expect,ref,off};
-  const fromGrid=sg*off+Math.sign(it.design-sg*off||1)*Number(v.val),dev=fromGrid-it.design,ok=Math.abs(dev)<=B.tol;
-  const r={expect,ref,off,fromGrid,dev,ok};
-  if(it.kind==='柱'&&it.nrm){
-    // 躯体面が部屋側へ出た量（＋なら出っ張り）。ふところで吸収できるかを見る
-    const into=dev*it.nrm*Math.sign(it.vert?1:1),slack=B.o+Math.max(0,B.u-B.umin),need=into-slack;
-    const finDesign=it.design+it.nrm*B.T;
-    if(need<=B.tol){r.ink=`仕上げ墨は${it.grid}から ${fmt(Math.abs(Math.round(finDesign)))}mm（設計どおり）`;r.inkOk=true;}
-    else{const shift=Math.round(need);r.ink=`ふところ不足 ${fmt(shift)}mm：墨を${fmt(shift)}mmずらす（仕上がり寸法 −${fmt(shift)}mm）か、躯体の斫り・断熱を薄くする対応が必要`;r.inkOk=false;}
-  }
+  const riku=S.meas.riku??1000;let r={};
+  if(it.type==='grid'){const ref=v.ref||'nige',off=ref==='grid'?0:(v.off??S.meas.nige),sg=Math.sign(it.design)||1;r={ref,off,expect:Math.abs(it.design-sg*off),from:`${it.grid}通りの${ref==='grid'?'親墨（通り芯）':`逃げ墨（${fmt(off)}）`}から${it.target}まで`};
+    if(v.val!=null&&v.val!==''){r.fromGrid=sg*off+Math.sign(it.design-sg*off||1)*Number(v.val);r.dev=r.fromGrid-it.design;}}
+  else if(it.type==='direct'){r={expect:it.design,from:'直接測る'};if(v.val!=null&&v.val!=='')r.dev=Number(v.val)-it.design;}
+  else if(it.type==='lvF'){r={expect:riku-it.design,from:`陸墨（FL+${fmt(riku)}）から床まで`};if(v.val!=null&&v.val!=='')r.dev=r.expect-Number(v.val);}
+  else{r={expect:it.design-riku,from:`陸墨（FL+${fmt(riku)}）から天井まで`};if(v.val!=null&&v.val!=='')r.dev=Number(v.val)-r.expect;}
+  if(r.dev==null)return r;r.dev=Math.round(r.dev*10)/10;r.ok=Math.abs(r.dev)<=B.tol;
+  if(it.kind==='柱'&&it.nrm&&it.type==='grid'){
+    const into=r.dev*it.nrm,slack=B.o+Math.max(0,B.u-B.umin),need=into-slack,finDesign=it.design+it.nrm*B.T;
+    if(need<=B.tol){r.ink=`仕上げ墨は${it.grid}通りから ${fmt(Math.abs(Math.round(finDesign)))}mm（設計どおり）`;r.inkOk=true;}
+    else{const sh=Math.round(need);r.ink=`ふところ不足 ${fmt(sh)}mm：墨を${fmt(sh)}mmずらす（仕上がり寸法 −${fmt(sh)}mm）か、斫り・断熱を薄くする対応が必要`;r.inkOk=false;}}
   return r;
 }
-/* 原因の推定：同じ通り芯に沿って同じだけずれていれば墨ずれ、柱の両面が同じ向きなら柱の位置ずれ、逆向きなら柱の寸法違い */
 function measCauses(items,res,B){
-  const out=[],done=items.filter(it=>res[it.id]&&res[it.id].dev!=null);
-  const byG=new Map();done.forEach(it=>{const k=it.grid+(it.vert?'|v':'|h');(byG.get(k)||byG.set(k,[]).get(k)).push(res[it.id].dev);});
+  const out=[],gd=items.filter(it=>it.type==='grid'&&res[it.id]&&res[it.id].dev!=null);
+  const byG=new Map();gd.forEach(it=>{const k=it.grid+(it.vert?'|v':'|h');(byG.get(k)||byG.set(k,[]).get(k)).push(res[it.id].dev);});
   for(const[k,ds]of byG){if(ds.length<3)continue;const mean=ds.reduce((a,b)=>a+b,0)/ds.length,sd=Math.sqrt(ds.reduce((a,b)=>a+(b-mean)**2,0)/ds.length);
     if(Math.abs(mean)>B.tol&&sd<=Math.max(2,Math.abs(mean)*0.25))out.push(`${k.split('|')[0]}通りを基準にした${ds.length}か所が平均${mean>0?'+':''}${fmt(Math.round(mean))}mm同じ向きにずれています → ${k.split('|')[0]}通りの墨（親墨・逃げ墨）のずれの可能性`);}
-  const byC=new Map();done.filter(it=>it.kind==='柱').forEach(it=>{const k=it.id.split('-')[0]+(it.vert?'v':'h');(byC.get(k)||byC.set(k,[]).get(k)).push(it);});
-  for(const[,its]of byC){if(its.length<2)continue;const[a,b]=its,da=res[a.id].dev,db=res[b.id].dev,name=a.label.replace(/の面$/,'').replace(/[^（]*側$/,'');
-    if(Math.abs(da-db)<=B.tol&&Math.abs((da+db)/2)>B.tol)out.push(`${a.label.split('（')[0]}（${a.label.split('（')[1].split('）')[0]}）が${a.vert?'X方向':'Y方向'}に約${fmt(Math.round((da+db)/2))}mm位置ずれ → この柱を基準にした壁・開口も同じだけずれている可能性`);
-    else if(Math.abs(da*a.nrm+db*b.nrm)>B.tol*2)out.push(`${a.label.split('（')[0]}（${a.label.split('（')[1].split('）')[0]}）の${a.vert?'X方向':'Y方向'}の幅が設計より約${fmt(Math.round(da*a.nrm+db*b.nrm))}mm${da*a.nrm+db*b.nrm>0?'大きい':'小さい'}（型枠のはらみ・寸法違いの可能性）`);}
+  const byE=new Map();gd.forEach(it=>{(byE.get(it.ek)||byE.set(it.ek,[]).get(it.ek)).push(it);});
+  for(const[,its]of byE){const e=its[0].elem;
+    if(its[0].kind==='柱')for(const vt of[true,false]){const f=its.filter(x=>x.vert===vt);if(f.length<2)continue;const[a,b]=f,da=res[a.id].dev,db=res[b.id].dev;
+      if(Math.abs(da-db)<=B.tol&&Math.abs((da+db)/2)>B.tol)out.push(`${e}が${vt?'左右':'上下'}方向に約${fmt(Math.round((da+db)/2))}mm位置ずれ → この柱を基準にした壁・開口も同じだけずれている可能性`);
+      else if(Math.abs(da*a.nrm+db*b.nrm)>B.tol*2)out.push(`${e}の${vt?'左右':'上下'}方向の幅が設計より約${fmt(Math.round(da*a.nrm+db*b.nrm))}mm${da*a.nrm+db*b.nrm>0?'大きい':'小さい'}（型枠のはらみ・寸法違いの可能性）`);}
+    if(its[0].kind==='壁'&&its.length===3){const[d1,d2,d3]=its.map(x=>res[x.id].dev);
+      if(Math.abs(d1-d3)>B.tol)out.push(`${e}：両端の差が${fmt(Math.round(Math.abs(d1-d3)))}mm → 壁が通りに対して斜めに振れている可能性`);
+      else if(Math.abs(d2-(d1+d3)/2)>B.tol)out.push(`${e}：中央が両端より${fmt(Math.round(Math.abs(d2-(d1+d3)/2)))}mm${d2>(d1+d3)/2?'出ている':'へこんでいる'} → 壁のはらみ・たわみの可能性`);}}
   return out;
 }
 function measPins(m){
   const B=buildUp(m);S.meas.B=B;S.meas.items=measItems(m);S.meas.res={};const pins=[];
-  if(S.meas.seed&&!Object.keys(S.meas.vals).length){S.meas.seed=false; // サンプル：柱3が+12mm位置ずれ、柱6が幅+8mm
-    S.meas.items.forEach(it=>{if(it.kind!=='柱')return;const ci=+it.id.slice(1).split('-')[0];if(ci>8)return;const dev=ci===3&&it.vert?12:ci===6&&!it.vert?it.nrm*4:0,sg=Math.sign(it.design)||1;
-      S.meas.vals[it.id]={val:Math.abs(it.design+dev-sg*S.meas.nige)};});}
+  if(S.meas.seed&&!Object.keys(S.meas.vals).length){S.meas.seed=false; // サンプル：柱3が+12mm位置ずれ、柱6が幅+8mm、建具は設計どおり
+    S.meas.items.forEach(it=>{if(it.group!=='柱'&&it.group!=='サッシ・建具')return;const ci=+it.ek.slice(1);
+      if(it.type==='grid'){const dev=it.group==='柱'&&ci===3&&it.vert?12:it.group==='柱'&&ci===6&&!it.vert?it.nrm*4:0,sg=Math.sign(it.design)||1;S.meas.vals[it.id]={val:Math.abs(it.design+dev-sg*S.meas.nige)};}
+      else S.meas.vals[it.id]={val:it.design+(it.group==='柱'&&ci===6&&it.id.endsWith('Y')?8:0)};});}
   for(const it of S.meas.items){const v=S.meas.vals[it.id]||{},r=measJudge(it,v,B);S.meas.res[it.id]=r;
     if(r.dev==null)continue;const col=r.ok?'#16a34a':colOf('ng'),fl=m.base+(levelAt(m.fl,it.at)||0);
-    pins.push({d:MEAS,t:{raw:`${r.dev>0?'+':''}${fmt(r.dev)}`,status:r.ok&&r.inkOk!==false?'ok':'ng',page:'実',value:r.dev,col,c:it.at,it,r},p:[it.at[0]*m.k,fl+1000,-it.at[1]*m.k]});}
+    pins.push({d:MEAS,t:{raw:`${r.dev>0?'+':''}${fmt(r.dev)}`,status:r.ok&&r.inkOk!==false?'ok':'ng',page:'実',value:r.dev,col,c:it.at,it,r},p:[it.at[0]*m.k,(it.type==='lvC'?m.base+it.design:fl+(it.h??1000)),-it.at[1]*m.k]});}
   S.meas.causes=measCauses(S.meas.items,S.meas.res,B);
   return pins;
 }
@@ -2246,40 +2302,48 @@ function refreshMeasure(){
 function renderMeasure(){
   const el=$('#pMs'),m=S.d3.model;
   if(!m||m.err){el.innerHTML='<div class="none-msg">3Dモデルを作ると、測る所のリストが出ます</div>';return;}
-  const B=S.meas.B||buildUp(m),its=S.meas.items||[],res=S.meas.res||{},done=its.filter(it=>res[it.id]&&res[it.id].dev!=null),ng=done.filter(it=>!res[it.id].ok||res[it.id].inkOk===false);
+  const B=S.meas.B||buildUp(m),its=S.meas.items||[],res=S.meas.res||{},isDone=it=>res[it.id]&&res[it.id].dev!=null,isNg=it=>isDone(it)&&(!res[it.id].ok||res[it.id].inkOk===false);
+  const open=S.meas.open||(S.meas.open={});
   let h=`<div class="brief"><div class="t">実測と設計の照合</div>
-    <div class="m">測定 ${done.length}/${its.length}か所・許容外 <b style="color:${ng.length?colOf('ng'):'inherit'}">${ng.length}</b>か所（許容 ±${fmt(B.tol)}mm）</div>
+    <div class="m">測定 ${its.filter(isDone).length}/${its.length}点・許容外 <b style="color:${its.some(isNg)?colOf('ng'):'inherit'}">${its.filter(isNg).length}</b>点（許容 ±${fmt(B.tol)}mm）</div>
     <div class="m">ふところ（片側）${fmt(B.T)}mm：${esc(B.src)}</div>
-    <div class="eds"><label for="nige" style="font-size:12px">逃げ墨</label><input id="nige" class="edin" type="number" value="${S.meas.nige}" style="width:80px"><span style="font-size:12px">mm</span>
-      <button class="pb sm" id="msCsv">測定リスト（CSV）</button><label class="pb sm" for="msIn">実測CSVを読む<input id="msIn" type="file" accept=".csv,.txt,text/csv" hidden></label></div></div>`;
+    <div class="eds"><label for="nige" style="font-size:12px">逃げ墨</label><input id="nige" class="edin" type="number" value="${S.meas.nige}" style="width:72px">
+      <label for="riku" style="font-size:12px">陸墨 FL+</label><input id="riku" class="edin" type="number" value="${S.meas.riku??1000}" style="width:72px"></div>
+    <div class="eds"><button class="pb sm" id="msCsv">測定リスト（CSV）</button><label class="pb sm" for="msIn">実測CSVを読む<input id="msIn" type="file" accept=".csv,.txt,text/csv" hidden></label></div></div>`;
   if(S.meas.causes&&S.meas.causes.length)h+=`<div class="nol" style="margin-top:8px"><b>ずれの原因の推定</b>${S.meas.causes.map(c=>`<div>・${esc(c)}</div>`).join('')}</div>`;
-  const groups=new Map();its.forEach(it=>{const g=it.kind==='柱'?it.label.split('（')[0]+'（'+it.label.split('（')[1].split('）')[0]+'）':'壁';(groups.get(g)||groups.set(g,[]).get(g)).push(it);});
-  for(const[g,list]of groups){h+=`<div class="grp"><span>${esc(g)}</span><span class="n">${list.length}</span></div><ul class="iss">`;
-    for(const it of list){const v=S.meas.vals[it.id]||{},r=res[it.id]||measJudge(it,v,B),c=r.dev==null?'var(--line)':(r.ok&&r.inkOk!==false)?'#16a34a':colOf('ng');
-      h+=`<li style="grid-template-columns:3px minmax(0,1fr) auto;cursor:default"><span class="bar" style="background:${c}"></span>
-        <span style="min-width:0"><span class="d" style="display:block;white-space:normal">${esc(it.kind==='柱'?it.label.split('）')[1]:it.label)}</span>
-        <span style="font-size:11px;color:var(--ink3)">設計：${r.ref==='grid'?it.grid+'通り':'逃げ墨'}から ${fmt(r.expect)}mm</span>
-        ${r.dev!=null?`<span style="display:block;font-size:12px;font-weight:600;color:${c}">差 ${r.dev>0?'+':''}${fmt(r.dev)}mm</span>`:''}
-        ${r.ink?`<span style="display:block;font-size:11px;color:${r.inkOk?'var(--ink2)':colOf('ng')}">${esc(r.ink)}</span>`:''}</span>
-        <span style="display:flex;flex-direction:column;gap:4px;align-items:flex-end"><select data-mref="${it.id}" style="font-size:11px;border:1px solid var(--line);border-radius:6px;background:var(--panel)"><option value="nige"${r.ref!=='grid'?' selected':''}>逃げ墨</option><option value="grid"${r.ref==='grid'?' selected':''}>通り芯</option></select>
-        <input class="edin" style="width:84px" type="number" inputmode="decimal" placeholder="実測mm" data-mv="${it.id}" value="${v.val??''}" aria-label="${esc(it.label)}の実測値"></span></li>`;}
-    h+='</ul>';}
-  if(!its.length)h+='<div class="none-msg">柱や壁を図面から拾えなかったため、測る所がありません</div>';
+  const groups=new Map();its.forEach(it=>{const g=groups.get(it.group)||groups.set(it.group,new Map()).get(it.group);(g.get(it.ek)||g.set(it.ek,[]).get(it.ek)).push(it);});
+  for(const[gn,els]of groups){const all=[...els.values()].flat();
+    h+=`<details class="mg" ${open[gn]!==false?'open':''} data-mg="${esc(gn)}"><summary class="grp" style="cursor:pointer"><span>${esc(gn)}</span><span class="n">${els.size}か所・${all.length}点${all.some(isNg)?`・<b style="color:${colOf('ng')}">許容外${all.filter(isNg).length}</b>`:''}</span></summary>`;
+    for(const[,list]of els){h+=`<div class="melem"><b>${esc(list[0].elem)}</b><span>${list.length}点を測定${list.some(it=>it.type==='grid')?'（水平は通り芯の墨から）':''}</span></div><ul class="iss">`;
+      list.forEach((it,i)=>{const v=S.meas.vals[it.id]||{},r=res[it.id]||measJudge(it,v,B),c=r.dev==null?'var(--line)':(r.ok&&r.inkOk!==false)?'#16a34a':colOf('ng');
+        h+=`<li style="grid-template-columns:3px minmax(0,1fr) auto;cursor:default"><span class="bar" style="background:${c}"></span>
+          <span style="min-width:0"><span class="d" style="display:block;white-space:normal;color:var(--ink)"><b>${i+1}.</b> ${esc(it.label)}</span>
+          <span style="display:block;font-size:11px;color:var(--ink3);white-space:normal">${esc(r.from)}：設計 ${fmt(r.expect)}mm</span>
+          ${r.dev!=null?`<span style="display:block;font-size:12px;font-weight:600;color:${c}">差 ${r.dev>0?'+':''}${fmt(r.dev)}mm</span>`:''}
+          ${r.ink?`<span style="display:block;font-size:11px;color:${r.inkOk?'var(--ink2)':colOf('ng')}">${esc(r.ink)}</span>`:''}</span>
+          <span style="display:flex;flex-direction:column;gap:4px;align-items:flex-end">${it.type==='grid'?`<select data-mref="${it.id}" style="font-size:11px;border:1px solid var(--line);border-radius:6px;background:var(--panel)"><option value="nige"${r.ref!=='grid'?' selected':''}>逃げ墨</option><option value="grid"${r.ref==='grid'?' selected':''}>親墨</option></select>`:''}
+          <input class="edin" style="width:84px" type="number" inputmode="decimal" placeholder="実測mm" data-mv="${it.id}" value="${v.val??''}" aria-label="${esc(it.elem+' '+it.label)}の実測値"></span></li>`;});
+      h+='</ul>';}
+    h+='</details>';}
+  if(!its.length)h+='<div class="none-msg">図面から部材を拾えなかったため、測る所がありません</div>';
   el.innerHTML=h;
 }
+
 $('#pMs').addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.mv){const v=S.meas.vals[t.dataset.mv]||(S.meas.vals[t.dataset.mv]={});v.val=t.value===''?null:parseFloat(t.value);saveMeas();refreshMeasure();}
   else if(t.dataset.mref){const v=S.meas.vals[t.dataset.mref]||(S.meas.vals[t.dataset.mref]={});v.ref=t.value;saveMeas();refreshMeasure();}
   else if(t.id==='nige'){S.meas.nige=parseFloat(t.value)||0;saveMeas();refreshMeasure();}
+  else if(t.id==='riku'){S.meas.riku=parseFloat(t.value)||0;saveMeas();refreshMeasure();}
   else if(t.id==='msIn'&&t.files[0]){const f=t.files[0];t.value='';f.text().then(tx=>{let n=0;
     tx.split(/\r?\n/).forEach(l=>{const c=l.split(/[,\t;]/).map(x=>x.trim().replace(/^"|"$/g,''));const it=(S.meas.items||[]).find(x=>x.id===c[0]);if(!it)return;
       const val=parseFloat(c[c.length-1]);if(!isFinite(val))return;const v=S.meas.vals[it.id]||(S.meas.vals[it.id]={});v.val=val;if(/通り芯/.test(l))v.ref='grid';n++;});
     saveMeas();refreshMeasure();toast(n?`実測値 ${n}件を読み込みました`:'IDが一致する行がありません（測定リストCSVの形式で入力してください）');});}
 });
+$('#pMs').addEventListener('toggle',e=>{const d=e.target;if(d.dataset&&d.dataset.mg){(S.meas.open||(S.meas.open={}))[d.dataset.mg]=d.open;}},true);
 $('#pMs').addEventListener('click',async e=>{
   if(!e.target.closest('#msCsv'))return;const q=s=>`"${String(s??'').replace(/"/g,'""')}"`;
-  const rows=[['ID','場所','基準','設計（基準から）mm','実測mm'],...(S.meas.items||[]).map(it=>{const r=S.meas.res[it.id]||measJudge(it,S.meas.vals[it.id]||{},S.meas.B);return[it.id,it.label,r.ref==='grid'?it.grid+'通り芯':`逃げ墨${fmt(r.off)}`,r.expect,(S.meas.vals[it.id]||{}).val??''];})];
+  const rows=[['ID','部材','場所','測る点','どこから','設計mm','実測mm'],...(S.meas.items||[]).map(it=>{const r=S.meas.res[it.id]||measJudge(it,S.meas.vals[it.id]||{},S.meas.B);return[it.id,it.group,it.elem,it.label,r.from,r.expect,(S.meas.vals[it.id]||{}).val??''];})];
   await save(`測定リスト_${stamp()}.csv`,'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv;charset=utf-8');
 });
 
