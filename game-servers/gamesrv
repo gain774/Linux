@@ -1,0 +1,1156 @@
+#!/usr/bin/env python3
+"""gamesrv - 複数のゲームサーバーを systemd で一括管理する (Python 3.11+, 標準ライブラリのみ)"""
+import argparse
+import base64
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import pwd
+import re
+import secrets
+import shlex
+import shutil
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+import urllib.request
+from pathlib import Path
+
+CONFIG = Path(os.environ.get("GAMESRV_CONFIG", "/etc/gamesrv/servers.toml"))
+STATE = Path(os.environ.get("GAMESRV_STATE", "/var/lib/gamesrv"))
+BIN = "/usr/local/bin/gamesrv"
+UNITS = Path("/etc/systemd/system")
+UA = {"User-Agent": "gamesrv/1.0"}
+LOCAL = "127.0.0.1"
+
+# ram/disk は GB の目安。ports: 設定キー -> (既定値, プロトコル, 外部公開するか)
+GAMES = {
+    "satisfactory": dict(appid=1690800, ram=8, disk=15, ports={
+        "port": (7777, "tcp/udp", True), "reliable_port": (8888, "tcp", True)}),
+    "minecraft": dict(ram=5, disk=3, ports={
+        "port": (25565, "tcp", True), "rcon_port": (25575, "tcp", False)}),
+    "rust": dict(appid=258550, ram=10, disk=20, ports={
+        "port": (28015, "udp", True), "query_port": (28017, "udp", True),
+        "rcon_port": (28016, "tcp", False)}),
+    # Satisfactory も 7777 を使うため ARK は 7787 を既定にする
+    "ark": dict(appid=376030, ram=8, disk=40, ports={
+        "port": (7787, "udp", True), "raw_port": (7788, "udp", True),
+        "query_port": (27015, "udp", True), "rcon_port": (27020, "tcp", False)}),
+    "fivem": dict(ram=4, disk=10, ports={
+        "port": (30120, "tcp/udp", True), "txadmin_port": (40120, "tcp", False)}),
+    "custom": dict(ram=2, disk=10, ports={}),
+}
+
+
+class Error(Exception):
+    pass
+
+
+def sh(*cmd, check=True, **kw):
+    try:
+        return subprocess.run([str(c) for c in cmd], check=check, text=True, **kw)
+    except subprocess.CalledProcessError as e:
+        raise Error(f"コマンド失敗 (終了コード {e.returncode}): {shlex.join(e.cmd)}"
+                    + (f"\n{e.stderr.strip()}" if e.stderr else "")) from None
+    except FileNotFoundError:
+        raise Error(f"コマンドが見つかりません: {cmd[0]}") from None
+
+
+def need_root():
+    if os.geteuid() != 0:
+        raise Error("root 権限が必要です。sudo を付けて実行してください")
+
+
+# ---------------------------------------------------------------- 設定
+
+class Server:
+    def __init__(self, name, raw, glob):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", name) or name == "all":
+            raise Error(f"サーバー名が不正です: {name} (英小文字・数字・-_ のみ、all は不可)")
+        self.name, self.raw = name, raw
+        self.type = raw.get("type")
+        if self.type not in GAMES:
+            raise Error(f"[{name}] type は {', '.join(GAMES)} のいずれかにしてください")
+        self.game = GAMES[self.type]
+        self.external = "unit" in raw          # 既存の systemd サービスを取り込む
+        unit = raw.get("unit", f"gamesrv-{name}")
+        self.unit = unit if unit.endswith(".service") else unit + ".service"
+        if not re.fullmatch(r"[A-Za-z0-9:_.@-]+", self.unit):
+            raise Error(f"[{name}] unit が不正です")
+        self.user = raw.get("user", glob.get("user", "gamesrv"))
+        base = Path(glob.get("base_dir", "/opt/gamesrv"))
+        self.dir = Path(raw.get("dir", base / "servers" / name))
+        if not self.dir.is_absolute() or len(self.dir.parts) < 3:
+            raise Error(f"[{name}] dir は /opt/xxx のような絶対パスにしてください")
+        self.files = self.dir / "server"
+        self.ports = {k: int(raw.get(k, v[0])) for k, v in self.game["ports"].items()}
+        if self.type == "ark":                 # raw ポートは常にゲームポート + 1
+            self.ports["raw_port"] = self.ports["port"] + 1
+        if self.type == "custom":
+            self.ports = {k: int(raw[k]) for k in ("port", "query_port") if k in raw}
+        for k, p in self.ports.items():
+            if not 1 <= p <= 65535:
+                raise Error(f"[{name}] {k} が範囲外です")
+        self.password = str(raw.get("rcon_password", ""))
+        if self.password and not re.fullmatch(r"[A-Za-z0-9_-]+", self.password):
+            raise Error(f"[{name}] rcon_password は英数字と -_ のみ使えます")
+        self.title = str(raw.get("server_name", name))
+        if re.search(r'[\x00-\x1f?"]', self.title):
+            raise Error(f'[{name}] server_name に ? や " や改行は使えません')
+        for key in ("extra_args", "backup_paths", "command"):
+            value = raw.get(key, [])
+            if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+                raise Error(f'[{name}] {key} は ["a", "b"] の形で書いてください')
+        self.extra = raw.get("extra_args", [])
+
+    def get(self, key, default=None):
+        return self.raw.get(key, default)
+
+    @property
+    def ram(self):
+        if self.type == "minecraft" and not self.external:
+            return float(self.get("memory_gb", 4)) + 1
+        return float(self.get("ram_gb", self.game["ram"]))
+
+    def port_specs(self):
+        """(ポート, プロトコル, 公開) の一覧"""
+        out = []
+        for key, port in self.ports.items():
+            if self.type == "custom":
+                proto, public = self.get("protocol", "udp"), True
+            else:
+                _, proto, public = self.game["ports"][key]
+            out += [(port, p, public) for p in proto.split("/")]
+        return list(dict.fromkeys(out))
+
+    def backup_paths(self):
+        if "backup_paths" in self.raw:
+            return [Path(p) for p in self.raw["backup_paths"]]
+        if self.external:
+            return []
+        f, d = self.files, self.dir
+        return {
+            "satisfactory": [d / "home/.config/Epic/FactoryGame/Saved/SaveGames",
+                             f / "FactoryGame/Saved/Config"],
+            "minecraft": [f],
+            "rust": [f / "server"],
+            "ark": [f / "ShooterGame/Saved"],
+            "fivem": [d / "txData"],
+            "custom": [d / "home"],
+        }[self.type]
+
+
+def load():
+    try:
+        with open(CONFIG, "rb") as f:
+            cfg = tomllib.load(f)
+    except FileNotFoundError:
+        raise Error(f"{CONFIG} がありません。先に sudo ./gamesrv setup を実行してください") from None
+    except PermissionError:
+        raise Error("設定にはパスワードが含まれるため root のみ読めます。sudo を付けてください") from None
+    except tomllib.TOMLDecodeError as e:
+        raise Error(f"{CONFIG} の書式エラー: {e}") from None
+    glob = cfg.get("global", {})
+    servers = {n: Server(n, r, glob) for n, r in cfg.get("servers", {}).items()}
+    units = [s.unit for s in servers.values()]
+    if len(units) != len(set(units)):
+        raise Error("同じ unit を複数のサーバーに指定しています")
+    return glob, servers
+
+
+def pick(servers, names):
+    if not names or "all" in names:
+        return list(servers.values())
+    for n in names:
+        if n not in servers:
+            raise Error(f"未登録のサーバー: {n} (登録済み: {', '.join(servers) or 'なし'})")
+    return [servers[n] for n in dict.fromkeys(names)]
+
+
+@contextlib.contextmanager
+def lock(s, wait=True):
+    """更新・バックアップ・監視が同じサーバーを同時に触らないようにする"""
+    (STATE / "lock").mkdir(parents=True, exist_ok=True)
+    with open(STATE / "lock" / s.name, "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+
+
+# ---------------------------------------------------------------- systemd
+
+def show(s):
+    out = sh("systemctl", "show", s.unit, "-p",
+             "LoadState,ActiveState,MainPID,MemoryCurrent,ActiveEnterTimestampMonotonic,"
+             "InvocationID,UnitFileState", capture_output=True).stdout
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+def active(s):
+    return show(s).get("ActiveState") in ("active", "activating", "reloading", "deactivating")
+
+
+def uptime(info):
+    t = int(info.get("ActiveEnterTimestampMonotonic") or 0)
+    return time.monotonic() - t / 1e6 if t else 0
+
+
+def quote(arg):
+    """systemd の ExecStart / Environment 用に引用する"""
+    arg = str(arg)
+    if re.search(r"[\x00-\x1f]", arg):
+        raise Error("設定値に制御文字は使えません")
+    for a, b in (("\\", "\\\\"), ('"', '\\"'), ("%", "%%")):
+        arg = arg.replace(a, b)
+    return f'"{arg}"'
+
+
+def command(s):
+    f, p = s.files, s.ports
+    if s.type in ("rust", "ark") and not s.password:
+        raise Error(f"[{s.name}] rcon_password を設定してください")
+    players = int(s.get("max_players", 10))
+    if s.type == "satisfactory":
+        cmd = [f / "FactoryServer.sh", f"-Port={p['port']}", f"-ReliablePort={p['reliable_port']}", "-log"]
+    elif s.type == "minecraft":
+        mem = int(float(s.get("memory_gb", 4)) * 1024)
+        cmd = [java_bin(s), f"-Xms{min(mem, 1024)}M", f"-Xmx{mem}M", "-jar", s.get("jar", "server.jar"), "nogui"]
+    elif s.type == "rust":
+        cmd = [f / "RustDedicated", "-batchmode", "-nographics",
+               "+server.ip", "0.0.0.0", "+server.port", p["port"], "+server.queryport", p["query_port"],
+               "+server.hostname", s.title, "+server.identity", s.name,
+               "+server.maxplayers", players, "+server.worldsize", int(s.get("world_size", 3000)),
+               "+server.seed", int(s.get("seed", 12345)), "+server.saveinterval", 300,
+               "+rcon.web", 1, "+rcon.ip", LOCAL, "+rcon.port", p["rcon_port"],
+               "+rcon.password", s.password]
+    elif s.type == "ark":
+        join = str(s.get("join_password", ""))
+        game_map = str(s.get("map", "TheIsland"))
+        if not re.fullmatch(r"[A-Za-z0-9_-]*", join) or not re.fullmatch(r"\w+", game_map):
+            raise Error(f"[{s.name}] join_password / map に使えない文字があります")
+        opts = [game_map, "listen", f"SessionName={s.title}", f"Port={p['port']}",
+                f"QueryPort={p['query_port']}", f"MaxPlayers={players}", "RCONEnabled=True",
+                f"RCONPort={p['rcon_port']}", f"ServerAdminPassword={s.password}"]
+        if join:
+            opts.append(f"ServerPassword={join}")
+        cmd = [f / "ShooterGame/Binaries/Linux/ShooterGameServer", "?".join(opts), "-server", "-log"]
+    elif s.type == "fivem":
+        cmd = [f / "run.sh"]
+    else:
+        if not s.get("command"):
+            raise Error(f"[{s.name}] custom には command が必要です")
+        cmd = list(s.get("command"))
+        if not cmd[0].startswith("/"):
+            cmd[0] = f / cmd[0]
+    return [str(c) for c in cmd + s.extra]
+
+
+def unit_text(s):
+    env = {"HOME": s.dir / "home"}
+    if s.type == "rust":
+        env["LD_LIBRARY_PATH"] = f"{s.files}:{s.files}/RustDedicated_Data/Plugins/x86_64"
+    if s.type == "fivem":
+        env |= {"TXHOST_DATA_PATH": s.dir / "txData", "TXHOST_TXA_PORT": s.ports["txadmin_port"]}
+    env |= s.get("env", {})
+    lines = ["# gamesrv が自動生成。起動のたびに上書きされるため servers.toml を編集すること",
+             "[Unit]", f"Description=gamesrv {s.name} ({s.type})",
+             "Wants=network-online.target", "After=network-online.target",
+             "StartLimitIntervalSec=600", "StartLimitBurst=5", "",
+             "[Service]", f"User={s.user}", f"WorkingDirectory={str(s.files).replace('%', '%%')}"]
+    lines += [f"Environment={quote(f'{k}={v}')}" for k, v in env.items()]
+    # ':' は $ の変数展開を無効にする
+    lines.append("ExecStart=:" + " ".join(quote(a) for a in command(s)))
+    if s.type in ("rust", "ark"):
+        lines.append(f"ExecStop=+{BIN} _stop {s.name}")
+    lines += [f"KillSignal={'SIGTERM' if s.type in ('minecraft', 'fivem') else 'SIGINT'}",
+              "TimeoutStopSec=180", "Restart=on-failure", "RestartSec=15",
+              "SuccessExitStatus=130 143", "LimitNOFILE=100000", "NoNewPrivileges=yes",
+              "", "[Install]", "WantedBy=multi-user.target", ""]
+    return "\n".join(lines)
+
+
+def prepare(s):
+    """設定を unit / server.properties に反映する"""
+    if s.external:
+        if show(s).get("LoadState") != "loaded":
+            raise Error(f"[{s.name}] 既存サービス {s.unit} が見つかりません")
+        return
+    if not installed(s):
+        raise Error(f"[{s.name}] 未インストールです: sudo gamesrv install {s.name}")
+    if s.type == "minecraft":
+        write_properties(s)
+    path = UNITS / s.unit
+    text = unit_text(s)
+    if not path.exists() or path.read_text() != text:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # RCON パスワードを含む
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        sh("systemctl", "daemon-reload")
+
+
+def used_ports():
+    out = sh("ss", "-Hlntu", capture_output=True).stdout
+    return {(int(c[4].rsplit(":", 1)[1]), c[0]) for c in (l.split() for l in out.splitlines())
+            if len(c) > 4 and c[4].rsplit(":", 1)[1].isdigit()}
+
+
+def mem_available():
+    m = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+    return int(m[1]) / 1024 ** 2
+
+
+def start(s, force=False):
+    if active(s):
+        print(f"{s.name}: すでに起動しています")
+        return
+    prepare(s)
+    clash = [f"{p}/{proto}" for p, proto, _ in s.port_specs() if (p, proto) in used_ports()]
+    if clash:
+        raise Error(f"[{s.name}] ポートが使用中です: {', '.join(clash)}")
+    free = mem_available()
+    if free < s.ram and not force:
+        raise Error(f"[{s.name}] メモリ不足の恐れ: 空き {free:.1f}GB / 目安 {s.ram:.0f}GB。"
+                    "他のサーバーを止めるか --force を付けてください")
+    sh("systemctl", "reset-failed", s.unit, check=False, stderr=subprocess.DEVNULL)
+    sh("systemctl", "start", s.unit)
+    print(f"{s.name}: 起動しました")
+
+
+def stop(s):
+    sh("systemctl", "stop", s.unit)
+    print(f"{s.name}: 停止しました")
+
+
+def stop_hook(s):
+    """ExecStop から呼ばれる。RCON で保存・終了させ、プロセス終了まで待つ"""
+    pid = int(os.environ.get("MAINPID") or 0)
+    if not pid:
+        return
+    try:
+        for c in {"rust": ["server.save", "quit"], "ark": ["SaveWorld", "DoExit"]}[s.type]:
+            with contextlib.suppress(ConnectionError, TimeoutError):  # 終了命令は応答前に切れることがある
+                rcon(s, c, timeout=60)
+    except (OSError, Error) as e:
+        print(f"RCON で停止できないため SIGINT を使います: {e}")
+        return
+    deadline = time.time() + 90
+    while Path(f"/proc/{pid}").exists() and time.time() < deadline:
+        time.sleep(1)
+
+
+# ---------------------------------------------------------------- RCON / 死活確認
+
+def recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("接続が切れました")
+        buf += chunk
+    return buf
+
+
+def source_rcon(port, password, cmd, timeout):
+    def send(sock, rid, kind, body):
+        data = struct.pack("<ii", rid, kind) + body.encode() + b"\0\0"
+        sock.sendall(struct.pack("<i", len(data)) + data)
+
+    def read(sock):
+        size = struct.unpack("<i", recv_exact(sock, 4))[0]
+        if not 10 <= size <= 1 << 20:
+            raise Error("RCON の応答が不正です")
+        data = recv_exact(sock, size)
+        return *struct.unpack("<ii", data[:8]), data[8:-2]
+
+    with socket.create_connection((LOCAL, port), timeout) as sock:
+        send(sock, 1, 3, password)
+        rid, kind, _ = read(sock)
+        while kind != 2:
+            rid, kind, _ = read(sock)
+        if rid == -1:
+            raise Error("RCON の認証に失敗しました")
+        send(sock, 2, 2, cmd)
+        out = read(sock)[2]
+        sock.settimeout(0.4)                   # 長い応答は複数パケットに分かれる
+        with contextlib.suppress(TimeoutError, ConnectionError):
+            while True:
+                out += read(sock)[2]
+        return out.decode("utf-8", "replace")
+
+
+def web_rcon(port, password, cmd, timeout):
+    """Rust の WebSocket RCON"""
+    with socket.create_connection((LOCAL, port), timeout) as sock:
+        def send(opcode, data):
+            mask = os.urandom(4)
+            n = len(data)
+            head = bytes([0x80 | opcode]) + (bytes([0x80 | n]) if n < 126 else b"\xfe" + struct.pack(">H", n))
+            sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall(f"GET /{password} HTTP/1.1\r\nHost: {LOCAL}:{port}\r\nUpgrade: websocket\r\n"
+                     f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                     "Sec-WebSocket-Version: 13\r\n\r\n".encode())
+        head = b""
+        while not head.endswith(b"\r\n\r\n"):
+            head += recv_exact(sock, 1)
+            if len(head) > 16384:
+                raise Error("WebRCON の応答が不正です")
+        if b" 101 " not in head.split(b"\r\n")[0]:
+            raise Error("WebRCON に接続できません")
+        send(1, json.dumps({"Identifier": 1001, "Message": cmd, "Name": "WebRcon"}).encode())
+        message, deadline = b"", time.time() + timeout
+        while time.time() < deadline:
+            b0, b1 = recv_exact(sock, 2)
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", recv_exact(sock, 2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", recv_exact(sock, 8))[0]
+            if n > 16 << 20:
+                raise Error("WebRCON の応答が大きすぎます")
+            data, op = recv_exact(sock, n), b0 & 0xF
+            if op == 8:
+                raise ConnectionError("WebRCON が切断されました (パスワード不一致の可能性)")
+            if op == 9:
+                send(10, data)
+            if op in (0, 1, 2):
+                message += data
+                if b0 & 0x80:
+                    reply, message = json.loads(message), b""
+                    if reply.get("Identifier") == 1001:   # それ以外は通常ログ
+                        return reply.get("Message", "")
+        raise TimeoutError("WebRCON が応答しません")
+
+
+def rcon(s, cmd, timeout=10):
+    if s.type not in ("minecraft", "rust", "ark"):
+        raise Error(f"[{s.name}] {s.type} は RCON コマンドに対応していません")
+    if not s.password:
+        raise Error(f"[{s.name}] rcon_password が未設定です")
+    fn = web_rcon if s.type == "rust" else source_rcon
+    return fn(s.ports["rcon_port"], s.password, cmd, timeout)
+
+
+def a2s(port, timeout=3):
+    """Steam の A2S_INFO。(現在人数, 最大人数) を返す"""
+    req = b"\xff\xff\xff\xffTSource Engine Query\0"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect((LOCAL, port))
+        sock.send(req)
+        data = sock.recv(4096)
+        for _ in range(3):
+            if data[4:5] != b"A":
+                break
+            sock.send(req + data[5:9])
+            data = sock.recv(4096)
+    if data[4:5] != b"I":
+        raise ValueError("A2S の応答が不正です")
+    tail = data[6:].split(b"\0", 4)[4]         # name, map, folder, game の後
+    return tail[2], tail[3]
+
+
+def minecraft_ping(port, timeout=5):
+    def varint(n):
+        out = b""
+        while True:
+            n, b = n >> 7, n & 0x7F
+            out += bytes([b | (0x80 if n else 0)])
+            if not n:
+                return out
+
+    def read_varint(sock):
+        value = 0
+        for shift in range(0, 35, 7):
+            b = recv_exact(sock, 1)[0]
+            value |= (b & 0x7F) << shift
+            if not b & 0x80:
+                return value
+        raise ValueError("varint が不正です")
+
+    with socket.create_connection((LOCAL, port), timeout) as sock:
+        host = LOCAL.encode()
+        body = b"\0" + varint(0) + varint(len(host)) + host + struct.pack(">H", port) + b"\1"
+        sock.sendall(varint(len(body)) + body + b"\1\0")
+        read_varint(sock), read_varint(sock)
+        n = read_varint(sock)
+        if n > 1 << 20:
+            raise ValueError("応答が大きすぎます")
+        p = json.loads(recv_exact(sock, n))["players"]
+        return p["online"], p["max"]
+
+
+def http_json(url, data=None, timeout=5, context=None):
+    req = urllib.request.Request(url, data, UA | {"Content-Type": "application/json"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=context))
+    with opener.open(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def satisfactory_health(port):
+    # 自己署名証明書。接続先は localhost のみ
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    body = json.dumps({"function": "HealthCheck", "data": {"ClientCustomData": ""}}).encode()
+    if "health" not in http_json(f"https://{LOCAL}:{port}/api/v1", body, context=ctx)["data"]:
+        raise ValueError("HealthCheck の応答が不正です")
+
+
+def probe(s):
+    """(True=応答あり / False=無応答 / None=確認手段なし, 人数表示)"""
+    try:
+        if s.type == "minecraft":
+            return True, "%d/%d" % minecraft_ping(s.ports["port"])
+        if s.type in ("rust", "ark"):
+            return True, "%d/%d" % a2s(s.ports["query_port"])
+        if s.type == "satisfactory":
+            satisfactory_health(s.ports["port"])
+            return True, "-"
+        if s.type == "fivem":
+            return True, str(len(http_json(f"http://{LOCAL}:{s.ports['port']}/players.json")))
+        kind = s.get("health", "none")
+        if kind == "a2s":
+            return True, "%d/%d" % a2s(s.ports["query_port"])
+        if kind == "tcp":
+            socket.create_connection((LOCAL, s.ports["port"]), 3).close()
+            return True, "-"
+        return None, "-"
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return False, "-"
+
+
+# ---------------------------------------------------------------- インストール / 更新
+
+def as_user(s, *cmd, **kw):
+    """ゲーム用ユーザーの権限で実行する"""
+    return sh("runuser", "-u", s.user, "--", "env", f"HOME={s.dir / 'home'}", *cmd, **kw)
+
+
+def write_as(s, path, text):
+    as_user(s, "tee", path, input=text, stdout=subprocess.DEVNULL)
+
+
+def fetch_json(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=30) as r:
+        return json.load(r)
+
+
+@contextlib.contextmanager
+def download(url, sha1=None):
+    if not url.startswith("https://"):
+        raise Error(f"https 以外の URL は使えません: {url}")
+    print(f"ダウンロード中: {url}")
+    with tempfile.TemporaryFile() as f:
+        digest = hashlib.sha1()
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                digest.update(chunk)
+        if sha1 and digest.hexdigest() != sha1:
+            raise Error("ダウンロードしたファイルの SHA1 が一致しません")
+        f.seek(0)
+        yield f
+
+
+def installed(s):
+    if s.type == "custom":
+        cmd = s.get("command") or [""]
+        return Path(cmd[0] if cmd[0].startswith("/") else s.files / cmd[0]).is_file()
+    return (s.files / {"satisfactory": "FactoryServer.sh", "minecraft": s.get("jar", "server.jar"),
+                       "rust": "RustDedicated", "fivem": "run.sh",
+                       "ark": "ShooterGame/Binaries/Linux/ShooterGameServer"}[s.type]).is_file()
+
+
+def java_bin(s):
+    if s.get("java"):
+        return s.get("java")
+    try:
+        major = int((s.files / ".java-version").read_text())
+        for p in sorted(Path("/usr/lib/jvm").glob(f"java-{major}-openjdk-*/bin/java")):
+            return p
+    except (OSError, ValueError):
+        pass
+    return shutil.which("java") or "/usr/bin/java"
+
+
+def install_minecraft(s):
+    if s.get("eula") is not True:
+        raise Error(f"[{s.name}] https://aka.ms/MinecraftEULA に同意する場合は "
+                    "servers.toml で eula = true にしてください")
+    if s.get("jar", "server.jar") != "server.jar":
+        print("独自 jar のためダウンロードは省略します (jar は手動で更新してください)")
+    else:
+        manifest = fetch_json("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
+        version = s.get("version", "latest")
+        if version == "latest":
+            version = manifest["latest"]["release"]
+        url = next((v["url"] for v in manifest["versions"] if v["id"] == version), None)
+        if not url:
+            raise Error(f"Minecraft {version} が見つかりません")
+        meta = fetch_json(url)
+        if "server" not in meta["downloads"]:
+            raise Error(f"Minecraft {version} にはサーバー版がありません")
+        major = meta.get("javaVersion", {}).get("majorVersion", 8)
+        if not s.get("java") and not list(Path("/usr/lib/jvm").glob(f"java-{major}-openjdk-*/bin/java")):
+            apt(f"openjdk-{major}-jre-headless")
+        dl = meta["downloads"]["server"]
+        with download(dl["url"], dl["sha1"]) as f:
+            as_user(s, "tee", s.files / "server.jar.new", stdin=f, stdout=subprocess.DEVNULL)
+        as_user(s, "mv", s.files / "server.jar.new", s.files / "server.jar")
+        write_as(s, s.files / ".java-version", f"{major}\n")
+        print(f"Minecraft {version} (Java {major})")
+    write_as(s, s.files / "eula.txt", "eula=true\n")
+
+
+def merge_properties(text, values):
+    left, out = dict(values), []
+    for line in text.splitlines():
+        key = line.split("=", 1)[0].strip()
+        out.append(f"{key}={left.pop(key)}" if key in left else line)
+    return "\n".join(out + [f"{k}={v}" for k, v in left.items()]) + "\n"
+
+
+def write_properties(s):
+    if not s.password:
+        raise Error(f"[{s.name}] rcon_password を設定してください")
+    path = s.files / "server.properties"
+    old = as_user(s, "cat", path, check=False, capture_output=True).stdout
+    values = {"server-port": s.ports["port"], "enable-rcon": "true",
+              "rcon.port": s.ports["rcon_port"], "rcon.password": s.password}
+    for conf, prop in (("server_name", "motd"), ("max_players", "max-players")):
+        if conf in s.raw:
+            values[prop] = str(s.raw[conf]).replace("\\", "\\\\")
+    new = merge_properties(old, values)
+    if new != old:
+        write_as(s, path, new)
+        as_user(s, "chmod", "600", path)
+
+
+def install_fivem(s):
+    url = s.get("artifact_url") or fetch_json(
+        "https://changelogs-live.fivem.net/api/changelog/versions/linux/server")["recommended_download"]
+    new, old = s.dir / "server.new", s.dir / "server.old"
+    as_user(s, "rm", "-rf", new)
+    as_user(s, "mkdir", "-p", new, s.dir / "txData")
+    with download(url) as f:
+        as_user(s, "tar", "-xJ", "-C", new, stdin=f)
+    if not (new / "run.sh").is_file():
+        raise Error("FiveM のアーカイブに run.sh がありません")
+    as_user(s, "rm", "-rf", old)
+    as_user(s, "mv", s.files, old)
+    as_user(s, "mv", new, s.files)
+
+
+def install_steam(s):
+    appid = s.get("appid", s.game.get("appid"))
+    if not appid:
+        print("appid がないためダウンロードは省略します")
+        return
+    tool = s.dir / "steamcmd"
+    if not (tool / "steamcmd.sh").is_file():
+        if not Path("/lib32/ld-linux.so.2").exists() and not Path("/lib/ld-linux.so.2").exists():
+            apt("lib32gcc-s1")
+        as_user(s, "mkdir", "-p", tool)
+        with download("https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz") as f:
+            as_user(s, "tar", "-xz", "-C", tool, stdin=f)
+    cmd = [tool / "steamcmd.sh", "+force_install_dir", s.files, "+login", "anonymous",
+           "+app_update", int(appid), "validate", "+quit"]
+    for attempt in range(3):                   # 初回は自己更新などで失敗することがある
+        if as_user(s, *cmd, check=False).returncode == 0:
+            break
+        print(f"steamcmd が失敗しました ({attempt + 1}/3)")
+        time.sleep(5)
+    else:
+        raise Error(f"[{s.name}] steamcmd でのインストールに失敗しました")
+    sdk = s.dir / "home/.steam/sdk64"
+    as_user(s, "mkdir", "-p", sdk)
+    as_user(s, "ln", "-sfn", tool / "linux64/steamclient.so", sdk / "steamclient.so")
+
+
+def apt(*pkgs):
+    sh("apt-get", "update", "-q")
+    sh("apt-get", "install", "-y", "-q", *pkgs)
+
+
+def install(s, force=False):
+    if s.external:
+        raise Error(f"[{s.name}] は既存サービスの取り込みなので、導入・更新は従来の方法で行ってください")
+    try:
+        u = pwd.getpwnam(s.user)
+    except KeyError:
+        raise Error(f"ユーザー {s.user} がいません。sudo gamesrv setup を実行してください") from None
+    if u.pw_uid == 0:
+        raise Error("ゲームサーバーを root で動かすことはできません")
+    s.dir.parent.mkdir(parents=True, exist_ok=True)
+    if not installed(s) and not force:
+        free = shutil.disk_usage(s.dir.parent).free / 1024 ** 3
+        if free < s.game["disk"]:
+            raise Error(f"ディスク不足の恐れ: 空き {free:.0f}GB / 目安 {s.game['disk']}GB (--force で続行)")
+    if not s.dir.exists():
+        s.dir.mkdir(mode=0o750)
+        os.chown(s.dir, u.pw_uid, u.pw_gid)
+    as_user(s, "mkdir", "-p", s.files, s.dir / "home")
+    {"minecraft": install_minecraft, "fivem": install_fivem}.get(s.type, install_steam)(s)
+    prepare(s)
+    print(f"{s.name}: 導入/更新が完了しました")
+
+
+def update(s, glob):
+    if s.external:
+        print(f"{s.name}: 既存サービスのため更新は対象外です")
+        return
+    if not installed(s):
+        print(f"{s.name}: 未インストールのため省略します")
+        return
+    was = active(s)
+    if was:
+        stop(s)
+    try:
+        backup(s, glob)
+        install(s)
+    finally:
+        if was:
+            start(s, force=True)
+
+
+# ---------------------------------------------------------------- バックアップ
+
+def backup(s, glob):
+    paths = [p for p in s.backup_paths() if p.exists()]
+    if not paths:
+        print(f"{s.name}: バックアップ対象がありません"
+              + (" (backup_paths を設定してください)" if s.external else ""))
+        return
+    dest = Path(glob.get("backup_dir", "/var/backups/gamesrv")) / s.name
+    dest.mkdir(parents=True, exist_ok=True, mode=0o700)
+    out = dest / time.strftime(f"{s.name}-%Y%m%d-%H%M%S.tar.gz")
+    tmp = out.with_suffix(".part")
+    live = s.type in ("minecraft", "rust", "ark") and s.password and active(s)
+
+    def say(*cmds):
+        for c in cmds:
+            try:
+                rcon(s, c, timeout=60)
+            except (OSError, Error, ValueError) as e:
+                print(f"{s.name}: 注意: RCON「{c}」に失敗: {e}")
+
+    try:
+        if live:
+            say(*{"minecraft": ["save-off", "save-all flush"],
+                  "rust": ["server.save"], "ark": ["SaveWorld"]}[s.type])
+        with open(tmp, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as f:
+            r = sh("tar", "-cz", "-C", "/", "--", *[p.relative_to("/") for p in paths],
+                   stdout=f, check=False)
+        if r.returncode > 1:                   # 1 は稼働中にファイルが変化しただけ
+            raise Error(f"[{s.name}] バックアップに失敗しました")
+        tmp.rename(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+        if live and s.type == "minecraft":
+            say("save-on")
+    keep = max(1, int(glob.get("backup_keep", 7)))
+    for old in sorted(dest.glob(f"{s.name}-*.tar.gz"))[:-keep]:
+        old.unlink()
+    print(f"{s.name}: {out} ({out.stat().st_size / 1024 ** 2:.1f}MB)")
+
+
+# ---------------------------------------------------------------- 監視
+
+def notify(glob, text):
+    print(text, flush=True)
+    url = glob.get("discord_webhook")
+    if not url:
+        return
+    try:
+        req = urllib.request.Request(url, json.dumps({"content": text}).encode(),
+                                     UA | {"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=10).close()
+    except (OSError, ValueError) as e:
+        print(f"Discord 通知に失敗: {type(e).__name__}")  # URL は秘密なので出さない
+
+
+def judge(st, info, healthy, auto, now, limit=3, max_restarts=3):
+    """前回の状態 st を更新し、(通知文の一覧, 再起動するか) を返す"""
+    notes, restart = [], False
+    state = info.get("ActiveState", "unknown")
+    if info.get("InvocationID") != st.get("run"):
+        if st.get("run") and state == "active" and st.get("state") == "active" and not st.pop("ours", False):
+            notes.append("⚠️ 前回の確認後に再起動されています (クラッシュまたは手動)")
+        st.update(run=info.get("InvocationID"), fails=0, seen=False)
+    if state == "failed" and st.get("state") != "failed":
+        notes.append("🔴 異常終了して停止しています")
+    if state == "active" and st.get("state") == "failed":
+        notes.append("🟢 復旧しました")
+    st["state"] = state
+    if state != "active" or healthy is None:
+        return notes, False
+    if healthy:
+        if st.get("hung"):
+            notes.append("🟢 応答が戻りました")
+        st.update(seen=True, fails=0, hung=False)
+    elif st.get("seen"):                       # 起動処理中 (一度も応答なし) は対象外
+        st["fails"] = st.get("fails", 0) + 1
+        if st["fails"] >= limit:
+            recent = [t for t in st.get("restarts", []) if now - t < 3600]
+            restart = auto and len(recent) < max_restarts
+            if restart:
+                st.update(restarts=recent + [now], ours=True, fails=0)
+                notes.append("🟠 応答がないため再起動します")
+            elif not st.get("hung"):
+                notes.append("🔴 応答がありません" + (" (再起動の上限に到達)" if auto else ""))
+            st["hung"] = True
+    return notes, restart
+
+
+def monitor(glob, servers):
+    path = STATE / "monitor.json"
+    try:
+        db = json.loads(path.read_text())
+    except (OSError, ValueError):
+        db = {}
+    for s in servers.values():
+        with lock(s, wait=False) as ok:
+            if not ok:
+                continue                       # 更新やバックアップの最中
+            try:
+                info = show(s)
+                healthy = probe(s)[0] if info.get("ActiveState") == "active" else None
+                # 取り込んだ既存サービスは、他の監視と衝突しないよう既定では再起動しない
+                auto = s.get("auto_restart", not s.external)
+                notes, restart = judge(db.setdefault(s.name, {}), info, healthy, auto, time.time())
+                for n in notes:
+                    notify(glob, f"[{s.name}] {n}")
+                if restart:
+                    sh("systemctl", "try-restart", s.unit)
+            except Error as e:
+                print(f"[{s.name}] {e}")
+    base = Path(glob.get("base_dir", "/opt/gamesrv"))
+    du = shutil.disk_usage(base if base.exists() else "/")
+    low = du.free / du.total < 0.10
+    if low and not db.get("_disk_low"):
+        notify(glob, f"⚠️ ディスク残量が少なくなっています: {du.free / 1024 ** 3:.0f}GB")
+    db["_disk_low"] = low
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(db))
+    tmp.replace(path)
+
+
+# ---------------------------------------------------------------- 表示 / セットアップ
+
+def width(text):
+    import unicodedata
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def status(servers):
+    rows = [["名前", "種類", "状態", "応答", "人数", "メモリ", "稼働時間", "自動起動", "ポート"]]
+    for s in servers:
+        i = show(s)
+        st = i.get("ActiveState", "?")
+        if i.get("LoadState") != "loaded":
+            st = "未検出" if s.external else "停止" if installed(s) else "未導入"
+        ok, players = probe(s) if st == "active" else (None, "-")
+        mem = i.get("MemoryCurrent", "")
+        up = int(uptime(i)) if st == "active" else 0
+        rows.append([s.name, s.type,
+                     {"active": "稼働中", "inactive": "停止", "failed": "異常終了",
+                      "activating": "起動中", "deactivating": "停止中"}.get(st, st),
+                     {True: "OK", False: "なし", None: "-"}[ok], players,
+                     f"{int(mem) / 1024 ** 3:.1f}GB" if st == "active" and mem.isdigit() else "-",
+                     f"{up // 86400}日{up // 3600 % 24}時間{up // 60 % 60}分" if up else "-",
+                     "有効" if i.get("UnitFileState") == "enabled" else "-",
+                     str(s.ports.get("port", "-"))])
+    cols = [max(width(r[c]) for r in rows) for c in range(len(rows[0]))]
+    for r in rows:
+        print("  ".join(v + " " * (w - width(v)) for v, w in zip(r, cols)).rstrip())
+    total = int(re.search(r"MemTotal:\s+(\d+)", Path("/proc/meminfo").read_text())[1]) / 1024 ** 2
+    print(f"\nメモリ空き {mem_available():.1f}/{total:.1f}GB  "
+          f"ディスク空き {shutil.disk_usage('/').free / 1024 ** 3:.0f}GB  負荷 {os.getloadavg()[0]:.2f}")
+
+
+def find_service(pattern):
+    """稼働中プロセスを探し、それを動かしている systemd サービス名を返す"""
+    found = False
+    for p in Path("/proc").glob("[0-9]*"):
+        try:
+            if not re.search(pattern, (p / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")):
+                continue
+            cgroup = (p / "cgroup").read_text().strip()
+        except OSError:
+            continue
+        if int(p.name) == os.getpid():
+            continue
+        found = True
+        leaf = cgroup.rsplit("/", 1)[-1]
+        if "/system.slice/" in cgroup and leaf.endswith(".service") and not leaf.startswith(("gamesrv-", "ssh")):
+            return leaf, True
+    return None, found
+
+
+def config_text(satisfactory=None, fivem=None):
+    def pw():
+        return secrets.token_hex(12)
+
+    adopt = ("# 既存サービスを取り込み (起動・停止・監視・バックアップのみ。更新は従来の方法で)\n"
+             'unit = "{}"\n'
+             "auto_restart = false   # 既存の監視スクリプトと二重に再起動しないため\n"
+             '# backup_paths = ["/home/ユーザー/セーブの場所"]\n')
+    return f'''# gamesrv 設定。RCON パスワードを含むため権限は 600 のままにすること。
+# 変更はサーバーの次回起動時に反映される。使わないサーバーは消してよい。
+
+[global]
+user = "gamesrv"                     # ゲームサーバーを動かす専用ユーザー
+base_dir = "/opt/gamesrv"
+backup_dir = "/var/backups/gamesrv"
+backup_keep = 7                      # サーバーごとの保存世代数
+discord_webhook = ""                 # 設定すると異常時に Discord へ通知
+
+[servers.satisfactory]
+type = "satisfactory"
+{adopt.format(satisfactory) if satisfactory else "# 既存サービスを使うなら次の行を有効にする" + chr(10) + '# unit = "satisfactory.service"' + chr(10)}port = 7777
+reliable_port = 8888
+
+[servers.minecraft]
+type = "minecraft"
+eula = false                         # https://aka.ms/MinecraftEULA に同意するなら true
+version = "latest"                   # "1.21.4" のように固定も可
+# jar = "paper.jar"                  # Paper/Forge 等は server/ に置いて指定
+memory_gb = 4
+max_players = 10
+server_name = "My Minecraft Server"
+port = 25565
+rcon_port = 25575
+rcon_password = "{pw()}"
+
+[servers.rust]
+type = "rust"
+server_name = "My Rust Server"
+max_players = 10
+world_size = 3000                    # 小さいほどメモリを節約できる
+seed = 12345
+port = 28015
+query_port = 28017
+rcon_port = 28016
+rcon_password = "{pw()}"
+
+[servers.ark]
+type = "ark"                         # ARK: Survival Evolved (Ascended は Linux 版サーバーなし)
+server_name = "My ARK Server"
+map = "TheIsland"
+join_password = ""
+max_players = 10
+port = 7787                          # Satisfactory の 7777 と重ならない値。+1 も使用する
+query_port = 27015
+rcon_port = 27020
+rcon_password = "{pw()}"
+
+[servers.fivem]
+type = "fivem"
+{adopt.format(fivem) if fivem else ""}port = 30120                         # server.cfg の endpoint と合わせる
+txadmin_port = 40120
+
+# その他の Steam ゲームは custom で追加できる (例: Palworld)
+# [servers.palworld]
+# type = "custom"
+# appid = 2394010
+# command = ["PalServer.sh", "-port=8211"]
+# port = 8211
+# protocol = "udp"
+# ram_gb = 12
+# health = "none"                    # none / tcp / a2s (a2s は query_port も必要)
+# backup_paths = ["/opt/gamesrv/servers/palworld/server/Pal/Saved"]
+'''
+
+
+TIMERS = {
+    "monitor": ("ゲームサーバー監視", "OnBootSec=3min\nOnUnitInactiveSec=1min"),
+    "backup": ("ゲームサーバーの日次バックアップ", "OnCalendar=*-*-* 04:30:00\nPersistent=true"),
+}
+
+
+def setup():
+    me = Path(__file__).resolve()
+    if me != Path(BIN):
+        sh("install", "-o", "root", "-g", "root", "-m", "755", me, BIN)
+    if not CONFIG.exists():
+        sat, sat_running = find_service(r"Factory(Server|Game)[^ ]*")
+        fivem, _ = find_service(r"FXServer|txAdmin")
+        if not fivem and (UNITS / "fivem.service").exists():
+            fivem = "fivem.service"
+        CONFIG.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with open(CONFIG, "x", opener=lambda p, f: os.open(p, f, 0o600)) as f:
+            f.write(config_text(sat, fivem))
+        print(f"設定を作成しました: {CONFIG}")
+        for label, unit in (("Satisfactory", sat), ("FiveM", fivem)):
+            if unit:
+                print(f"既存の {label} を検出し、取り込みました: {unit}")
+        if sat_running and not sat:
+            print("注意: Satisfactory は稼働中ですが systemd サービスではないため取り込めません。README を参照")
+    glob, _ = load()
+    user, base = glob.get("user", "gamesrv"), Path(glob.get("base_dir", "/opt/gamesrv"))
+    try:
+        pwd.getpwnam(user)
+    except KeyError:
+        sh("useradd", "--system", "--user-group", "--home-dir", base, "--shell", "/usr/sbin/nologin", user)
+    (base / "servers").mkdir(parents=True, exist_ok=True)
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name, (desc, when) in TIMERS.items():
+        (UNITS / f"gamesrv-{name}.service").write_text(
+            f"[Unit]\nDescription={desc}\n\n[Service]\nType=oneshot\nExecStart={BIN} {name}\n")
+        (UNITS / f"gamesrv-{name}.timer").write_text(
+            f"[Unit]\nDescription={desc}\n\n[Timer]\n{when}\n\n[Install]\nWantedBy=timers.target\n")
+    sh("systemctl", "daemon-reload")
+    sh("systemctl", "enable", "--now", *[f"gamesrv-{n}.timer" for n in TIMERS])
+    print("完了。次は sudo gamesrv config で設定を確認し、sudo gamesrv install <名前> を実行してください")
+
+
+def firewall(s):
+    for port, proto, public in s.port_specs():
+        if public:
+            sh("ufw", "allow", f"{port}/{proto}", "comment", f"gamesrv {s.name}")
+
+
+def menu():
+    actions = {"1": ("状態", "status"), "2": ("起動", "start"), "3": ("停止", "stop"),
+               "4": ("再起動", "restart"), "5": ("導入", "install"), "6": ("更新", "update"),
+               "7": ("バックアップ", "backup"), "8": ("ログ", "logs"), "9": ("設定編集", "config")}
+    while True:
+        print("\n" + "  ".join(f"{k}:{v[0]}" for k, v in actions.items()) + "  0:終了")
+        choice = input("番号> ").strip()
+        if choice == "0":
+            return
+        if choice not in actions:
+            continue
+        cmd = actions[choice][1]
+        argv = [cmd]
+        try:
+            if cmd not in ("status", "config"):
+                names = list(load()[1])
+                print("  ".join(f"{i}:{n}" for i, n in enumerate(names, 1))
+                      + ("" if cmd in ("install", "logs") else "  a:すべて"))
+                t = input("対象> ").strip()
+                if t == "a" and cmd not in ("install", "logs"):
+                    argv.append("all")
+                elif t.isdigit() and 1 <= int(t) <= len(names):
+                    argv.append(names[int(t) - 1])
+                else:
+                    continue
+            run(argv)
+        except Error as e:
+            print(f"エラー: {e}")
+        except KeyboardInterrupt:
+            print()
+
+
+# ---------------------------------------------------------------- CLI
+
+def parser():
+    p = argparse.ArgumentParser(prog="gamesrv", description="ゲームサーバー一括管理 (引数なしでメニュー表示)")
+    sub = p.add_subparsers(dest="cmd", metavar="コマンド")
+
+    def add(name, text, nargs=None, force=False):
+        c = sub.add_parser(name, help=text, description=text)
+        if nargs:
+            c.add_argument("names", nargs=nargs, metavar="名前")
+        if force:
+            c.add_argument("--force", action="store_true", help="メモリ/ディスク不足の確認を無視")
+        return c
+
+    add("setup", "初期セットアップ")
+    add("config", "設定ファイルを編集")
+    add("status", "状態一覧", "*")
+    add("install", "サーバーを導入", "+", True)
+    add("start", "起動 (all で全部)", "+", True)
+    add("stop", "停止", "+")
+    add("restart", "再起動", "+", True)
+    add("enable", "OS 起動時の自動起動を有効化", "+")
+    add("disable", "自動起動を無効化", "+")
+    add("update", "停止→バックアップ→更新→再開", "+")
+    add("backup", "バックアップ", "*")
+    add("firewall", "ゲーム用ポートを ufw で許可", "+")
+    add("logs", "ログを追尾 (Ctrl-C で終了)").add_argument("name", metavar="名前")
+    c = add("rcon", "管理コマンドを送信 (minecraft/rust/ark)")
+    c.add_argument("name", metavar="名前")
+    c.add_argument("command", nargs="+", metavar="命令")
+    add("monitor", "監視を1回実行 (タイマーから自動実行)")
+    return p
+
+
+def run(argv):
+    if argv[:1] == ["_stop"] and len(argv) == 2:
+        need_root()
+        return stop_hook(pick(load()[1], argv[1:])[0])
+    a = parser().parse_args(argv)
+    need_root()
+    if not a.cmd:
+        return menu()
+    if a.cmd == "setup":
+        return setup()
+    if a.cmd == "config":
+        sh(*shlex.split(os.environ.get("EDITOR", "nano")), CONFIG)
+        load()
+        print("設定の書式は正常です")
+        return
+    glob, servers = load()
+    if a.cmd == "monitor":
+        return monitor(glob, servers)
+    if a.cmd in ("logs", "rcon"):
+        s = pick(servers, [a.name])[0]
+        if a.cmd == "logs":
+            with contextlib.suppress(KeyboardInterrupt):
+                sh("journalctl", "-u", s.unit, "-n", "100", "-f", check=False)
+        else:
+            print(rcon(s, " ".join(a.command)))
+        return
+    targets = pick(servers, a.names)
+    if a.cmd == "status":
+        return status(targets)
+
+    def restart(s):
+        stop(s)
+        start(s, a.force)
+
+    def enable(s):
+        prepare(s)
+        sh("systemctl", "enable", s.unit)
+
+    action = {"install": lambda s: update(s, glob) if installed(s) and not s.external else install(s, a.force),
+              "start": lambda s: start(s, a.force), "stop": stop, "restart": restart,
+              "enable": enable, "disable": lambda s: sh("systemctl", "disable", s.unit),
+              "update": lambda s: update(s, glob), "backup": lambda s: backup(s, glob),
+              "firewall": firewall}[a.cmd]
+    failed = []
+    skip = a.cmd in ("start", "stop", "restart") and "all" in a.names
+    for s in targets:                          # 1 つ失敗しても残りは続ける
+        if skip and not s.external and not installed(s):
+            print(f"{s.name}: 未導入のため省略します")
+            continue
+        try:
+            with lock(s):
+                action(s)
+        except (Error, OSError) as e:
+            print(f"エラー: {e}", file=sys.stderr)
+            failed.append(s.name)
+    if failed:
+        raise Error(f"失敗: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    try:
+        run(sys.argv[1:])
+    except (Error, OSError) as e:
+        sys.exit(f"エラー: {e}")
+    except (KeyboardInterrupt, EOFError):
+        sys.exit(130)
